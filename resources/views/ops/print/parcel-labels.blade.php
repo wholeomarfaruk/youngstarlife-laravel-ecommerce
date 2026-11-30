@@ -26,8 +26,8 @@
     .to .name { font-size: 10pt; font-weight: 700 }
     .to .addr { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
 
-    .items { margin-top: 1mm; border: .3mm solid #000; font-size: 8pt; line-height: 1.25; flex: 1; min-height: 0; overflow: hidden }
-    .items .ih { background: #000; color: #fff; font-size: 7pt; font-weight: 700; padding: .3mm 1.5mm; display: flex; justify-content: space-between }
+    .items { margin-top: 1mm; border: .3mm solid #000; font-size: 10.5pt; line-height: 1.2; flex: 1; min-height: 0; overflow: hidden }
+    .items .ih { background: #000; color: #fff; font-size: 8pt; font-weight: 700; padding: .3mm 1.5mm; display: flex; justify-content: space-between }
     .items .it { display: flex; align-items: flex-start; gap: 1.5mm; padding: .3mm 1.5mm; border-bottom: .2mm dashed #999 }
     .items .it:last-child { border-bottom: 0 }
     .items .nm { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere }   /* full product name, wraps */
@@ -98,9 +98,10 @@
     // fit everything on the 100×75 mm sticker: smaller item text → shorter barcode → 1-line address → last resort "+N more items"
     function fit(lbl) {
         var box = lbl.querySelector('.items'), over = function () { return box.scrollHeight > box.clientHeight + 1; };
-        for (var f = 8; over() && f > 5.5; f -= 0.5) box.style.fontSize = (f - 0.5) + 'pt';
-        var svg = lbl.querySelector('.barcode');
-        for (var h = 15; over() && h > 9; h -= 1) svg.style.height = (h - 1) + 'mm';
+        var f = 10.5, svg = lbl.querySelector('.barcode');
+        for (; over() && f > 9; f -= 0.5) box.style.fontSize = (f - 0.5) + 'pt';      // 1. item text a little smaller (never below 9pt yet)
+        for (var h = 15; over() && h > 10; h -= 1) svg.style.height = (h - 1) + 'mm';  // 2. shorter barcode
+        for (; over() && f > 7.5; f -= 0.5) box.style.fontSize = (f - 0.5) + 'pt';    // 3. item text down to 7.5pt at most
         if (over()) lbl.querySelector('.addr').style.webkitLineClamp = '1';
         var rows = [].slice.call(box.querySelectorAll('.it:not(.more)')), more = box.querySelector('.more'), hidden = [];
         while (over() && rows.length > 1) {

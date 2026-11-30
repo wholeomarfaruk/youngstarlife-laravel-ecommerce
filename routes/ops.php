@@ -27,7 +27,8 @@ Route::get('orders/drafts', P\Orders\Drafts::class)->name('orders.drafts');
 Route::get('orders/bulk', P\Orders\Bulk::class)->name('orders.bulk');   // bulk order sheet + AI Order modal
 Route::redirect('orders/ai-entry', 'bulk?intake=1')->name('orders.ai-entry');
 Route::get('orders/products', P\Orders\OrderedProducts::class)->name('orders.products');
-Route::get('orders/in-courier', P\Orders\InCourier::class)->name('orders.in-courier');
+Route::get('orders/parcels', P\Orders\Parcels::class)->name('orders.parcels');   // every parcel: find, follow up, manage
+Route::get('orders/in-courier', fn (\Illuminate\Http\Request $r) => redirect()->route('ops.orders.parcels', $r->query()));   // old "In courier" tab
 Route::get('orders/bulk-courier', P\Orders\BulkCourier::class)->name('orders.bulk-courier');   // courier sheet: book many orders at once (from ecomx-automation)
 Route::get('orders/print', [PrintController::class, 'invoices'])->name('orders.print');
 Route::get('orders/parcel-labels', [PrintController::class, 'parcelLabels'])->name('orders.parcel-labels');

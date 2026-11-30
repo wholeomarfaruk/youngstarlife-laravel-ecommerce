@@ -73,7 +73,7 @@ class Tracer
         $o = $a->item->order; $s = $o->shipment;
         $nodes[] = $n('Order', $o->number, $o->customer?->name.' · ×'.$a->qty, route('ops.orders.show', $o));
         $nodes[] = $s ? $n('Parcel', $s->code, $s->tracking ?: 'no tracking', route('ops.orders.show', $o)) : $n('Parcel', 'Not packed', '', null, 'mute');
-        if ($s) $nodes[] = $n('Courier', $s->courier->name, config("ops.courier_status.{$s->courier_status}.0"), route('ops.orders.in-courier', ['search' => $s->code]));
+        if ($s) $nodes[] = $n('Courier', $s->courier->name, config("ops.courier_status.{$s->courier_status}.0"), route('ops.orders.parcels', ['search' => $s->code]));
         $outcome = match (true) { in_array($o->status, ['delivered']) => ['Delivered', 'ok'], in_array($o->status, ['returned', 'returning']) => [ucfirst($o->status), 'bad'], $o->status === 'partially_delivered' => ['Partially delivered', 'warn'], default => [config("ops.order_status.{$o->status}.0"), 'info'] };
         $nodes[] = $n('Outcome', $outcome[0], '', null, $outcome[1]);
         // returns are recorded per batch: this batch's row first, else (older returns) any row of the line

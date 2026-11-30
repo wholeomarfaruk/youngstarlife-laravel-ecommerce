@@ -19,7 +19,7 @@ class OpsAlerts extends Command
     {
         if ($this->on('delay_alert')) {
             $stuck = Shipment::whereIn('courier_status', ['pending', 'picked_up', 'in_transit', 'out_for_delivery'])->where('status_updated_at', '<', now()->subDays(3))->count();
-            if ($stuck) ops_notify('delay', "$stuck parcels with no movement for 3 days", route('ops.orders.in-courier', ['status' => 'in_transit']));
+            if ($stuck) ops_notify('delay', "$stuck parcels with no movement for 3 days", route('ops.orders.parcels', ['status' => 'in_transit']));
             $this->info("delay: $stuck");
         }
 

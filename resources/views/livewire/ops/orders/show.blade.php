@@ -267,7 +267,7 @@
                         </details>
                     @endif
 
-                    {{-- complaint to the courier (also In courier → Complaint) --}}
+                    {{-- complaint to the courier (also Parcels → Details &amp; edit) --}}
                     @if ($s->booked_at || $s->handed_over_at || $s->complaint)
                         <details class="mt-3 border-t border-soft pt-2 text-sm" @if ($s->complaint) open @endif>
                             <summary class="cursor-pointer text-xs text-ink-muted">Complaint to {{ $s->courier->name }}{{ $s->complaint ? ' · open' : '' }}</summary>

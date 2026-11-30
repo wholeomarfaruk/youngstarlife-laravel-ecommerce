@@ -120,14 +120,14 @@
             <div class="mt-2.5 flex flex-col gap-1.5">@forelse ($ch as $c)<a href="{{ route('ops.orders.index', ['filters' => ['source' => $c['source']]]) }}" wire:navigate class="flex items-center gap-2 text-ink"><span class="h-2 w-2 rounded-sm {{ $chColor[$c['source']] ?? 'bg-ink-faint' }}"></span><span class="flex-1">{{ config('ops.sources.'.$c['source'], ucfirst($c['source'])) }} <span class="text-xs text-ink-muted">· {{ $c['n'] }} orders</span></span><span class="text-xs text-ink-muted">{{ round($c['v'] / $chTotal * 100) }}%</span><span class="w-20 text-right font-semibold tabular-nums">{{ tk($c['v']) }}</span></a>@empty<span class="text-ink-muted">No orders in this range.</span>@endforelse</div>
         </x-ops.card>
         <x-ops.card title="Money" flush class="flex-[1_1_360px]">
-            @foreach ([['You will receive · couriers', $k['receivable_courier'], 'ok', route('ops.couriers.index')], ['COD still in courier', $k['cod_in_courier'], 'warn', route('ops.orders.in-courier')], ['You will receive · customers', $k['customer_due'], 'ok', route('ops.customers.index', ['status' => 'due'])], ['You have to pay · suppliers', $k['supplier_due'], 'bad', route('ops.suppliers.index', ['status' => 'due'])]] as [$l, $v, $tone, $href])
+            @foreach ([['You will receive · couriers', $k['receivable_courier'], 'ok', route('ops.couriers.index')], ['COD still in courier', $k['cod_in_courier'], 'warn', route('ops.orders.parcels')], ['You will receive · customers', $k['customer_due'], 'ok', route('ops.customers.index', ['status' => 'due'])], ['You have to pay · suppliers', $k['supplier_due'], 'bad', route('ops.suppliers.index', ['status' => 'due'])]] as [$l, $v, $tone, $href])
                 <a href="{{ $href }}" wire:navigate class="flex items-center justify-between border-t border-soft px-3.5 py-2 text-ink first:border-0 hover:bg-zebra"><span class="text-sm">{{ $l }}</span><span class="font-semibold tabular-nums text-{{ $tone }}">{{ tk($v) }}</span></a>
             @endforeach
         </x-ops.card>
     </div>
 
     <div class="flex flex-wrap items-start gap-3">
-        @foreach (['Order status' => ['order_status', $this->orderStatus, 'ops.orders.index'], 'Courier status' => ['courier_status', $this->courierStatus, 'ops.orders.in-courier']] as $title => [$map, $counts, $route])
+        @foreach (['Order status' => ['order_status', $this->orderStatus, 'ops.orders.index'], 'Courier status' => ['courier_status', $this->courierStatus, 'ops.orders.parcels']] as $title => [$map, $counts, $route])
             @php($max = max(1, max($counts ?: [0])))
             <x-ops.card :title="$title" class="flex-[1_1_360px]">
                 <x-slot:actions><span class="text-sm text-ink-muted">{{ ops_num(array_sum($counts)) }} total</span></x-slot:actions>

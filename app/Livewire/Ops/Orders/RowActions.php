@@ -6,7 +6,7 @@ use App\Livewire\Ops\Concerns\OrderActions;
 use App\Models\Ops\Order;
 use Livewire\Component;
 
-/** Reusable ⋯ menu for any order list (By date, Campaign, In courier). Lazy-loaded → no cost until visible. */
+/** Reusable ⋯ menu for any order list (By date, Campaign, Parcels). Lazy-loaded → no cost until visible. */
 class RowActions extends Component
 {
     use OrderActions;

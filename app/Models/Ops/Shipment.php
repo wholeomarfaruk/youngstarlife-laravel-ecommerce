@@ -63,7 +63,7 @@ class Shipment extends OpsModel
             ->where(fn ($w) => $w->where('status_updated_at', '<', $before)->orWhere(fn ($n) => $n->whereNull('status_updated_at')->where('updated_at', '<', $before)));
     }
 
-    /** In courier → "Needs attention": stuck, on hold, failed delivery attempts, booking failed, or an open complaint */
+    /** Parcels → "Needs attention": stuck, on hold, failed delivery attempts, booking failed, or an open complaint */
     public function scopeNeedsAttention($q)
     {
         return $q->whereNull('superseded_at')->whereNotIn('courier_status', self::FINAL)->where(fn ($w) => $w

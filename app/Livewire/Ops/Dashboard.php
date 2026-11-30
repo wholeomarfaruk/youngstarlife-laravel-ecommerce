@@ -187,7 +187,7 @@ class Dashboard extends Component
     {
         $a = [];
         if ($n = Order::live()->where('status', 'pending')->where('placed_at', '<', now()->subDay())->count()) $a[] = ['bad', "$n orders pending for more than 24 h", route('ops.orders.index', ['status' => 'pending'])];
-        if ($n = Shipment::whereIn('courier_status', ['picked_up', 'in_transit', 'pending'])->where('status_updated_at', '<', now()->subDays(3))->count()) $a[] = ['warn', "$n parcels with no movement for 3 days", route('ops.orders.in-courier', ['status' => 'in_transit'])];
+        if ($n = Shipment::whereIn('courier_status', ['picked_up', 'in_transit', 'pending'])->where('status_updated_at', '<', now()->subDays(3))->count()) $a[] = ['warn', "$n parcels with no movement for 3 days", route('ops.orders.parcels', ['status' => 'in_transit'])];
         if ($n = $this->stock['low']) $a[] = ['warn', "$n variants below low-stock threshold", route('ops.products.index', ['status' => 'low'])];
         if ($n = PurchaseOrder::whereIn('status', ['sent', 'partial'])->whereDate('expected_at', '<', today())->count()) $a[] = ['bad', "$n purchase orders overdue", route('ops.purchases.index', ['status' => 'open'])];
         if ($n = CustomerReturn::where('refund_amount', '>', 0)->whereNull('refunded_at')->count()) $a[] = ['warn', "$n returns waiting for refund", route('ops.returns.receive', ['view' => 'refund'])];
@@ -220,8 +220,8 @@ class Dashboard extends Component
                 ['info', 'Packed — hand to courier', 'Waiting for pickup', $kn, $kv, route('ops.orders.index', ['status' => 'packed']), 'Ship'],
                 ['warn', 'Return parcels to receive', 'Back from courier, not scanned in', (int) $this->kpis['pending_returns'], null, route('ops.returns.receive'), 'Receive'],
                 ['warn', 'Returns to inspect', 'Condition not set yet', CustomerReturn::whereHas('items', fn ($i) => $i->whereNull('condition'))->count(), null, route('ops.returns.receive', ['view' => 'inspect']), 'Inspect'],
-                ['bad', 'Parcels stuck at courier', 'No movement for 3 days', Shipment::whereIn('courier_status', ['picked_up', 'in_transit', 'pending'])->where('status_updated_at', '<', now()->subDays(3))->count(), null, route('ops.orders.in-courier', ['status' => 'in_transit']), 'Follow up'],
-                ['warn', 'Parcels on hold at courier', 'Customer unreachable / reschedule', Shipment::where('courier_status', 'hold')->count(), null, route('ops.orders.in-courier', ['status' => 'hold']), 'Follow up'],
+                ['bad', 'Parcels stuck at courier', 'No movement for 3 days', Shipment::whereIn('courier_status', ['picked_up', 'in_transit', 'pending'])->where('status_updated_at', '<', now()->subDays(3))->count(), null, route('ops.orders.parcels', ['status' => 'in_transit']), 'Follow up'],
+                ['warn', 'Parcels on hold at courier', 'Customer unreachable / reschedule', Shipment::where('courier_status', 'hold')->count(), null, route('ops.orders.parcels', ['status' => 'hold']), 'Follow up'],
                 ['warn', 'Low stock', 'Below the low-stock threshold', (int) $this->stock['low'], null, route('ops.products.index', ['status' => 'low']), 'Reorder'],
                 ['bad', 'Purchase orders overdue', 'Past the expected date', PurchaseOrder::whereIn('status', ['sent', 'partial'])->whereDate('expected_at', '<', today())->count(), null, route('ops.purchases.index', ['status' => 'open']), 'Chase'],
                 ['mute', 'Draft purchase orders', 'Not sent to supplier yet', PurchaseOrder::where('status', 'draft')->count(), null, route('ops.purchases.index', ['status' => 'draft']), 'Send'],
