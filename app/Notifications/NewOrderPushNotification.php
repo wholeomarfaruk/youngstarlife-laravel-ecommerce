@@ -27,8 +27,7 @@ class NewOrderPushNotification extends Notification
      */
     public function via(object $notifiable): array
     {
-        // webpush only — this is an instant alert, not a persisted "database"
-        // notification (that's handled separately by PendingOrderNotification).
+        // webpush only — an instant alert, not a persisted "database" notification
         return [WebPushChannel::class];
     }
 
@@ -38,7 +37,7 @@ class NewOrderPushNotification extends Notification
             ->title('New Order Received')
             ->icon(site()->faviconUrl())
             ->body(($this->order instanceof \App\Models\Ops\Order ? $this->order->ship_name.' · '.$this->order->number : $this->order->name) . ' placed an order — ৳' . $this->order->total)
-            ->data(['url' => $this->order instanceof \App\Models\Ops\Order ? route('ops.orders.show', $this->order) : route('admin.orders.details', $this->order->id)])
+            ->data(['url' => $this->order instanceof \App\Models\Ops\Order ? route('ops.orders.show', $this->order) : route('ops.orders.index')])
             ->tag('order-' . $this->order->id)
             ->requireInteraction();
     }

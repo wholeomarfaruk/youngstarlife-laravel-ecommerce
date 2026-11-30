@@ -1,7 +1,7 @@
 <?php
 // New Ops admin panel. Registered in bootstrap/app.php under /ops with names ops.* (web + auth + OpsAccess).
 
-use App\Http\Controllers\Ops\{EditorImageController, PrintController};
+use App\Http\Controllers\Ops\{EditorImageController, PrintController, PushSubscriptionController};
 use App\Livewire\Ops as P;
 use Illuminate\Support\Facades\Route;
 
@@ -52,3 +52,4 @@ Route::get('reports', P\Reports\Index::class)->name('reports.index');
 Route::get('storefront', P\Storefront\Index::class)->name('storefront.index');
 Route::get('settings', P\Settings\Index::class)->name('settings.index');
 Route::get('profile', P\Profile::class)->name('profile');
+Route::post('push-subscribe', PushSubscriptionController::class)->name('push.subscribe')->middleware('throttle:20,1');   // web push for this browser (partials.ops.push)

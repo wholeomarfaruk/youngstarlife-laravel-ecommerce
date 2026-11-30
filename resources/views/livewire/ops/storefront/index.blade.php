@@ -12,6 +12,8 @@
         <livewire:ops.storefront.menus />
     @elseif ($tab === 'products')
         <livewire:ops.storefront.product-order />   {{-- drag & drop / typed position, saves live --}}
+    @elseif ($tab === 'reviews')
+        <livewire:ops.storefront.reviews />   {{-- review screenshots (table slides), saves live --}}
     @else
     <form wire:submit="save" class="card" @input="dirty = true" @change="dirty = true">
         <div class="card-head"><span class="card-title">{{ $this->tabLabel() }}</span>@if ($tab !== 'overview')<a href="{{ url('/') }}" target="_blank" class="text-sm">View store ↗</a>@endif</div>

@@ -32,7 +32,7 @@ class TwoFactorChallengeController extends Controller
         Auth::login($user, $remember);   // Login event → sign-in history + device link
         $request->session()->regenerate();
         if ($request->filled('recovery_code')) $request->session()->flash('toast', 'Recovery code used — '.count($user->fresh()->twoFactorRecoveryCodes()).' left.');
-        return redirect()->intended('/admin/dashboard');   // same landing as LoginController
+        return redirect()->intended(LoginController::landingFor($user));   // same landing as LoginController
     }
 
     protected function pending(Request $request): ?User

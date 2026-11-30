@@ -27,6 +27,7 @@
 
 @include('partials.ops.bottom-nav')
 @include('partials.ops.toasts')
+@include('partials.ops.push')
 @livewireScripts
 </body>
 </html>

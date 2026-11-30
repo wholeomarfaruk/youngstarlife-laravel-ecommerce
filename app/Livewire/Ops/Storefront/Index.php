@@ -14,7 +14,7 @@ class Index extends Component
 {
     public const NAV = [
         'Store' => ['overview' => 'Overview', 'homepage' => 'Homepage', 'menus' => 'Navigation menus', 'pages' => 'Pages'],
-        'Selling' => ['products' => 'Product order', 'coupons' => 'Coupons'],
+        'Selling' => ['products' => 'Product order', 'reviews' => 'Customer reviews', 'coupons' => 'Coupons'],
         'Growth' => ['social' => 'Social & chat', 'announcement' => 'Announcement & popup'],
     ];
 

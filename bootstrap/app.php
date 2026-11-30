@@ -12,7 +12,7 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
         then: function () {
-            // New Ops admin panel (Design system setup form) — lives beside the current /admin
+            // Admin panel (Ops) — the old /admin redirects here (routes/web.php)
             Route::middleware(['web', 'auth', \App\Http\Middleware\OpsAccess::class])
                 ->prefix('ops')->name('ops.')->group(base_path('routes/ops.php'));
             Route::middleware('api')->group(base_path('routes/ops-webhooks.php'));
@@ -21,6 +21,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         // a password change / "Log out other devices" (Ops → My profile) ends every other session of that account
         $middleware->authenticateSessions();
+        // a signed-in staff member opening /login lands in the admin panel, a customer on the website
+        $middleware->redirectUsersTo(fn ($request) => \App\Http\Controllers\Auth\LoginController::landingFor($request->user()));
         //  $middleware->append(\App\Http\Middleware\TrackVisits::class);
 
         // remember ad / UTM parameters for order attribution

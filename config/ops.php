@@ -97,6 +97,4 @@ return [
 
     'modules' => ['Dashboard', 'Product & Inventory', 'Orders & Packing', 'Couriers', 'Users', 'Accounts & Finance', 'Reports', 'Storefront', 'Settings'],
     'currency' => '৳',
-    // the old /admin panel is a read-only archive since the website runs on Ops (App\Support\LegacyAdmin)
-    'legacy_admin_read_only' => env('OPS_LEGACY_ADMIN_READ_ONLY', true),
 ];

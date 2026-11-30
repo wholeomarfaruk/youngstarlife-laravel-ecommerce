@@ -21,12 +21,16 @@ class LoginController extends Controller
 
     use AuthenticatesUsers;
 
-    /**
-     * Where to redirect users after login.
-     *
-     * @var string
-     */
-    protected $redirectTo = '/admin/dashboard';
+    /** after sign-in: staff land in the admin panel (Ops, /ops); anyone else goes back to the website */
+    public function redirectTo(): string
+    {
+        return static::landingFor(auth()->user());
+    }
+
+    public static function landingFor($user): string
+    {
+        return $user && ($user->role === 'admin' || $user->ops_role) && $user->is_active ? route('ops.dashboard') : route('home');
+    }
 
     /**
      * Create a new controller instance.
