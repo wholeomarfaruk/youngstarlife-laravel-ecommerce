@@ -28,11 +28,13 @@
 
     .items { margin-top: 1mm; border: .3mm solid #000; font-size: 8pt; line-height: 1.25; flex: 1; min-height: 0; overflow: hidden }
     .items .ih { background: #000; color: #fff; font-size: 7pt; font-weight: 700; padding: .3mm 1.5mm; display: flex; justify-content: space-between }
-    .items .it { display: flex; gap: 1.5mm; padding: .3mm 1.5mm; border-bottom: .2mm dashed #999 }
+    .items .it { display: flex; align-items: flex-start; gap: 1.5mm; padding: .3mm 1.5mm; border-bottom: .2mm dashed #999 }
     .items .it:last-child { border-bottom: 0 }
-    .items .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-    .items .sz { font-weight: 700; white-space: nowrap }
+    .items .nm { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere }   /* full product name, wraps */
+    .items .nm .sub { display: block; font-size: .9em; font-weight: 700 }              /* combo picks */
+    .items .sz { font-weight: 700; max-width: 30mm; overflow-wrap: anywhere; text-align: right }
     .items .q { font-weight: 700; white-space: nowrap; min-width: 7mm; text-align: right }
+    .items .more { display: none }
 
     .foot { margin-top: 1mm }
     .foot .cod { font-size: 15pt; font-weight: 800 }
@@ -46,18 +48,16 @@
 <body>
 @foreach ($orders as $o)
     @php
-        $maxLines = 4;
         $s = $o->shipment;
         $cid = $s?->consignment_id ?: $s?->tracking;
         $code = $s?->code ?? ltrim($o->number, '#');
         $cidSize = ! $cid ? null : (strlen($cid) > 16 ? '15pt' : (strlen($cid) > 12 ? '18pt' : '22pt'));
         $lines = $o->items->map(fn ($i) => [
             'name' => $i->variant?->product?->name ?? $i->variant?->sku ?? 'Item',
-            'size' => $i->combo_text ?: ($i->variant?->option_text ?: ''),
+            'combo' => $i->combo_text,
+            'size' => $i->combo_text ? '' : ($i->variant?->option_text ?: ''),
             'qty' => (int) $i->qty,
         ]);
-        $shown = $lines->count() > $maxLines ? $lines->take($maxLines - 1) : $lines;
-        $more = $lines->slice($shown->count());
     @endphp
     <div class="lbl">
         <div class="row top"><b>{{ ops_setting('company.name', 'YoungStar Life') }}</b><span class="mono"><b>{{ $o->number }}</b> · {{ $o->created_at?->format('d M y') }}</span></div>
@@ -80,10 +80,10 @@
 
         <div class="items">
             <div class="ih"><span>PRODUCT · SIZE</span><span>QTY {{ $lines->sum('qty') }}</span></div>
-            @foreach ($shown as $l)
-                <div class="it"><span class="nm">{{ $l['name'] }}</span>@if ($l['size'] !== '')<span class="sz">{{ $l['size'] }}</span>@endif<span class="q">×{{ $l['qty'] }}</span></div>
+            @foreach ($lines as $l)
+                <div class="it" data-qty="{{ $l['qty'] }}"><span class="nm">{{ $l['name'] }}@if ($l['combo'])<span class="sub">{{ $l['combo'] }}</span>@endif</span>@if ($l['size'] !== '')<span class="sz">{{ $l['size'] }}</span>@endif<span class="q">×{{ $l['qty'] }}</span></div>
             @endforeach
-            @if ($more->isNotEmpty())<div class="it"><span class="nm">+ {{ $more->count() }} more item{{ $more->count() > 1 ? 's' : '' }}</span><span class="q">×{{ $more->sum('qty') }}</span></div>@endif
+            <div class="it more"><span class="nm"></span><span class="q"></span></div>   {{-- shown by fit() only if the list still cannot fit --}}
         </div>
 
         <div class="row foot">
@@ -95,6 +95,22 @@
 <script>
     JsBarcode('.barcode').options({ format: 'CODE128', width: 2.4, height: 70, margin: 0, displayValue: false }).init();
     document.querySelectorAll('.barcode').forEach(function (s) { s.setAttribute('preserveAspectRatio', 'none'); });
-    window.onload = function () { window.print(); };
+    // fit everything on the 100×75 mm sticker: smaller item text → shorter barcode → 1-line address → last resort "+N more items"
+    function fit(lbl) {
+        var box = lbl.querySelector('.items'), over = function () { return box.scrollHeight > box.clientHeight + 1; };
+        for (var f = 8; over() && f > 5.5; f -= 0.5) box.style.fontSize = (f - 0.5) + 'pt';
+        var svg = lbl.querySelector('.barcode');
+        for (var h = 15; over() && h > 9; h -= 1) svg.style.height = (h - 1) + 'mm';
+        if (over()) lbl.querySelector('.addr').style.webkitLineClamp = '1';
+        var rows = [].slice.call(box.querySelectorAll('.it:not(.more)')), more = box.querySelector('.more'), hidden = [];
+        while (over() && rows.length > 1) {
+            var r = rows.pop(); r.style.display = 'none'; hidden.push(r);
+            var q = hidden.reduce(function (t, x) { return t + (+x.dataset.qty || 0); }, 0);
+            more.style.display = 'flex';
+            more.querySelector('.nm').textContent = '+ ' + hidden.length + ' more item' + (hidden.length > 1 ? 's' : '') + ' — see invoice';
+            more.querySelector('.q').textContent = '×' + q;
+        }
+    }
+    window.onload = function () { document.querySelectorAll('.lbl').forEach(fit); window.print(); };
 </script>
 </body></html>
