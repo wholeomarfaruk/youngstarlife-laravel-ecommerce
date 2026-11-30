@@ -20,7 +20,7 @@ class PrintController extends Controller
 
     public function parcelLabels(Request $r)
     {
-        $orders = Order::with('customer', 'items.variant', 'shipment.courier', 'zone')->whereIn('id', $this->ids($r->query('ids')))->get();
+        $orders = Order::with('customer', 'items.variant.product:id,name', 'shipment.courier', 'zone')->whereIn('id', $this->ids($r->query('ids')))->get();
         return view('ops.print.parcel-labels', compact('orders'));
     }
 
