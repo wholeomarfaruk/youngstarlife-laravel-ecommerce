@@ -45,7 +45,7 @@
                                 <td class="td text-right">{{ $p->variants_count }}</td>
                                 <td @class(['td text-right font-semibold tabular-nums', 'text-bad' => (int) $p->stock < $p->low_stock_threshold])>{{ (int) $p->stock }}@if ((int) $p->damaged)<div class="text-xs font-normal text-bad">{{ (int) $p->damaged }} damaged</div>@endif</td>
                             @endif
-                            <td class="td"><x-ops.badge map="product_status" :status="$p->status" /></td>
+                            <td class="td whitespace-nowrap">@include('livewire.ops.products.partials.status-toggle', ['p' => $p])</td>
                             <td class="td">@include('livewire.ops.products.partials.row-menu', ['p' => $p])</td>
                         </tr>
                     @empty <x-ops.empty colspan="9"><button wire:click="clearFilters" class="btn-secondary btn-sm">Clear filters</button></x-ops.empty> @endforelse
@@ -76,7 +76,7 @@
                                 <span class="tabular-nums">@if ($p->sale_price)<b>{{ tk($p->sale_price) }}</b> <s class="text-xs text-ink-muted">{{ tk($p->price) }}</s>@else<b>{{ tk($p->price) }}</b>@endif</span>
                                 <span @class(['tabular-nums', 'font-semibold text-bad' => $low, 'text-ink-3' => ! $low])>@if ($combo){{ $sets }} {{ str('set')->plural($sets) }} available @else{{ (int) $p->stock }} in stock{{ $low ? ' · low' : '' }}@endif</span>
                                 @if ((int) $p->damaged)<span class="text-xs text-bad">{{ (int) $p->damaged }} damaged</span>@endif
-                                <x-ops.badge map="product_status" :status="$p->status" />
+                                @include('livewire.ops.products.partials.status-toggle', ['p' => $p])
                                 @if ($p->sold_out)<x-ops.badge tone="warn">Stock out (website)</x-ops.badge>@endif
                             </div>
                         </div>

@@ -250,6 +250,16 @@ class Index extends Component
         ops_log($p->name.' → '.$status, $p); $this->toast($p->name.' · '.ucfirst($status));
     }
 
+    /** list status switch: active ⇄ draft (inactive); an archived product is left as it is */
+    public function toggleActive(int $id): void
+    {
+        $p = Product::findOrFail($id);
+        if ($p->status === 'archived') { $this->toast($p->name.' is archived — unarchive it from the ⋯ menu first'); return; }
+        $status = $p->status === 'active' ? 'draft' : 'active';
+        $p->update(['status' => $status]); static::flushInv();
+        ops_log($p->name.' → '.$status, $p); $this->toast($p->name.' · '.($status === 'active' ? 'Active' : 'Inactive'));
+    }
+
     /** copy as a draft: details, categories, suppliers and variants (no stock, new SKUs / codes) */
     public function duplicate(int $id)
     {
