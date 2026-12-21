@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Relations\{BelongsTo, BelongsToMany, HasMany, M
 
 class PurchaseOrder extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     protected $guarded = [];
     protected $casts = ['ordered_at' => 'date', 'expected_at' => 'date', 'closed_short' => 'bool'];
     public function supplier(): BelongsTo { return $this->belongsTo(Supplier::class); }

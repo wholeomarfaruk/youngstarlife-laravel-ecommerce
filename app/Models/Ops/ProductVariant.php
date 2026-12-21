@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Relations\{BelongsTo, BelongsToMany, HasMany, M
 
 class ProductVariant extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     protected $guarded = [];
     protected $casts = ['options' => 'array'];
     public function product(): BelongsTo { return $this->belongsTo(Product::class); }

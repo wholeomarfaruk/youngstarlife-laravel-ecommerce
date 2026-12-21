@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany};
 
 class CustomerReturn extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     protected $guarded = [];
     protected $casts = ['photos' => 'array', 'refunded_at' => 'datetime', 'received_at' => 'datetime'];
     public function order(): BelongsTo { return $this->belongsTo(Order::class); }

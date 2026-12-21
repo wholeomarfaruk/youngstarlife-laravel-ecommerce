@@ -9,7 +9,7 @@ class CourierSessionItem extends OpsModel
     protected $guarded = [];
     public $timestamps = false;
     protected $casts = ['created_at' => 'datetime'];
-    public const TYPES = ['sent' => ['Handed over', 'info'], 'returned' => ['Return received', 'ok'], 'rejected' => ['Damaged · not received', 'bad']];
+    public const TYPES = ['sent' => ['Handed over', 'info'], 'returned' => ['Return received', 'ok'], 'rejected' => ['Not received', 'bad']];
 
     public function session(): BelongsTo { return $this->belongsTo(CourierSession::class, 'courier_session_id'); }
     public function shipment(): BelongsTo { return $this->belongsTo(Shipment::class); }

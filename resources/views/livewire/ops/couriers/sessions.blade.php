@@ -11,7 +11,7 @@
         <button type="button" wire:click="startNew" class="btn-primary">+ New entry session</button>
     </x-ops.toolbar>
     <x-ops.table min-width="1000px">
-        <x-slot:head><th class="th">Session</th><th class="th">Courier · pickup man</th><th class="th">Started</th><th class="th text-right">Handed over</th><th class="th text-right">COD handed over</th><th class="th text-right">Returns received</th><th class="th text-right">Damaged · not received</th><th class="th">By</th><th class="th">Status</th><th class="th"></th></x-slot:head>
+        <x-slot:head><th class="th">Session</th><th class="th">Courier · pickup man</th><th class="th">Started</th><th class="th text-right">Handed over</th><th class="th text-right">COD handed over</th><th class="th text-right">Returns received</th><th class="th text-right">Not received</th><th class="th">By</th><th class="th">Status</th><th class="th"></th></x-slot:head>
         @forelse ($this->sessions as $r)
             <tr wire:key="s{{ $r->id }}" class="tr-hover cursor-pointer" onclick="Livewire.navigate('{{ route('ops.couriers.session', $r) }}')">
                 <td class="td mono font-semibold text-brand">{{ $r->code }}</td>

@@ -3,16 +3,16 @@
 namespace App\Livewire\Ops\Orders;
 
 use App\Livewire\Ops\Concerns\WithTable;
-use App\Models\Ops\{Courier, Shipment};
+use App\Models\Ops\{Courier, Issue, Shipment};
 use App\Services\Couriers\{CourierException, CourierGateway};
 use App\Services\Ops\OrderWorkflow;
-use Livewire\Attributes\{Computed, Layout, Title, Url};
+use Livewire\Attributes\{Computed, Layout, On, Title, Url};
 use Livewire\Component;
 
 /**
  * Orders & Packing → Parcels: every parcel (ops_shipments) — find, follow up and manage.
  *  stage: to_hand (packed, still with us) · with_courier (handed over, moving) · done (delivered / returned / cancelled / lost)
- *  per parcel: details + timeline, edit tracking / CID, set status by hand, mark handed over, sync, label, complaint
+ *  per parcel: details + timeline, edit tracking / CID, set status by hand, mark handed over, sync, label, complaint, issues (Issues\Manager)
  *  bulk: sync, print labels, mark handed over, set status, export
  */
 #[Layout('layouts.ops', ['module' => 'Orders & Packing', 'title' => 'Parcels', 'tabs' => 'orders'])]
@@ -75,8 +75,16 @@ class Parcels extends Component
     #[Computed]
     public function parcels()
     {
-        return $this->filtered()->with('order:id,number,customer_id,status,ship_name,ship_phone,ship_address,total,cod', 'order.customer:id,name,phone,area', 'courier:id,name')
+        $page = $this->filtered()->with('order:id,number,customer_id,status,ship_name,ship_phone,ship_address,total,cod', 'order.customer:id,name,phone,area', 'courier:id,name')
             ->withCount('events')->orderByRaw('COALESCE(status_updated_at, updated_at) DESC')->orderByDesc('id')->paginate($this->perPage);
+        Shipment::loadOpenIssues($page->getCollection());
+        return $page;
+    }
+
+    /** issues of the open parcel: its own + its order's (newest first, resolved ones too) */
+    #[Computed] public function currentIssues()
+    {
+        return $this->current ? Issue::forParcel($this->current)->with('reporter:id,name', 'subject')->orderByRaw("status IN ('open', 'in_progress') DESC")->latest('id')->get() : collect();
     }
 
     #[Computed] public function current(): ?Shipment
@@ -84,7 +92,8 @@ class Parcels extends Component
         return $this->openId ? Shipment::with('order.customer', 'courier', 'packer:id,name', 'events')->find($this->openId) : null;
     }
 
-    protected function refresh(): void { unset($this->parcels, $this->counts, $this->stageCounts, $this->attentionCount, $this->current); }
+    #[On('issues-updated')]
+    public function refresh(): void { unset($this->parcels, $this->counts, $this->stageCounts, $this->attentionCount, $this->current, $this->currentIssues); }
 
     // ── one parcel
 
@@ -186,6 +195,7 @@ class Parcels extends Component
     {
         $q = $this->selected ? Shipment::whereIn('id', $this->selected) : $this->filtered()->limit(5000);
         $rows = $q->with('order:id,number,customer_id,ship_name,ship_phone,ship_address', 'courier:id,name')->orderByDesc('id')->get();
+        Shipment::loadOpenIssues($rows);
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
             fputcsv($out, ['Parcel', 'Order', 'Customer', 'Phone', 'Address', 'Courier', 'CID', 'Tracking', 'COD', 'Charge', 'Status', 'Packed', 'Handed over', 'Last update', 'Needs attention', 'Complaint']);

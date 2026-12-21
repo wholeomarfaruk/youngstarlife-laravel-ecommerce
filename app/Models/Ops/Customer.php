@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Customer extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     use HasUserAccount;
     protected $guarded = [];
     protected $casts = ['last_order_at' => 'datetime', 'is_blocked' => 'bool', 'tags' => 'array'];

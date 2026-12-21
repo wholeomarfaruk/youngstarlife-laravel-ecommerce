@@ -66,7 +66,7 @@ class EntrySessions
         };
         if ($p->failed_attempts) $base .= ' · '.$p->failed_attempts.' failed attempts';
         if ($why && ! str_contains($base, 'cancelled after')) $base .= ' · '.preg_replace('/^.*?→\s*/', '', $why);
-        if ($p->complaint) $base .= ' · ⚠ '.preg_replace('/^Damaged parcel not accepted \(.*?\): /', 'Rejected: ', $p->complaint);
+        if ($p->complaint) $base .= ' · ⚠ '.preg_replace('/^(Damaged parcel|Parcel) not accepted \(.*?\): /', 'Rejected: ', $p->complaint);
         return ($p->superseded_at ? 'Replaced parcel (order re-sent) · ' : '').($o->exchange_of_id ? 'Exchange · ' : '').$base;
     }
 
@@ -98,6 +98,7 @@ class EntrySessions
         if (! static::returningQuery()->whereKey($p->id)->exists() && static::exchangeOldQuery()->whereKey($p->id)->exists()) {
             return DB::transaction(function () use ($s, $p, $note) {
                 $line = app(ExchangeService::class)->receiveOld($p->order, [], ['session' => $s->code, 'rider' => $s->rider, 'note' => $note, 'courier_id' => $p->courier_id]);
+                app(Issues::class)->received($p, $s->code);
                 return $s->items()->create(['shipment_id' => $p->id, 'type' => 'returned', 'customer_return_id' => $line->id, 'note' => trim('Exchange old item '.($note ?? '')), 'user_id' => auth()->id()]);
             });
         }
@@ -118,20 +119,25 @@ class EntrySessions
             $o->update(['status' => 'returned']); $o->log('return', 'Return '.$ret->code.' received in '.$s->code.' — waiting for inspection');
             if (! $wasDelivered && ! $o->exchange_of_id) { $o->customer()->increment('returned_count'); app(Blacklist::class)->autoCheck($o->customer); }
             ops_log("Return {$ret->code} received in {$s->code}", $ret);
+            app(Issues::class)->received($p, $s->code);
             return $s->items()->create(['shipment_id' => $p->id, 'type' => 'returned', 'customer_return_id' => $ret->id, 'note' => $note, 'user_id' => auth()->id()]);
         });
     }
 
-    /** damaged parcel identified at handover and NOT accepted → stays with the courier, complaint + claim recorded */
-    public function reject(CourierSession $s, Shipment $p, string $note): CourierSessionItem
+    /**
+     * parcel identified at handover and NOT accepted → stays with the courier, complaint + claim recorded.
+     * $what: "Damaged parcel" (damage seen at the door) or "Parcel" (denied because of its open issues) — the parcel's issues get a "denied" note.
+     */
+    public function reject(CourierSession $s, Shipment $p, string $note, string $what = 'Damaged parcel'): CourierSessionItem
     {
         $this->guard($s, $p);
-        if (trim($note) === '') throw ValidationException::withMessages(['note' => 'Describe the damage (torn, wet, opened…)']);
+        if (trim($note) === '') throw ValidationException::withMessages(['note' => $what === 'Damaged parcel' ? 'Describe the damage (torn, wet, opened…)' : 'Write why the parcel is not accepted']);
         if (CustomerReturn::where('shipment_id', $p->id)->exists()) throw ValidationException::withMessages(['scan' => $p->code.' was already received']);
-        return DB::transaction(function () use ($s, $p, $note) {
-            $p->update(['complaint' => 'Damaged parcel not accepted ('.$s->code.'): '.$note]);
-            $p->order->log('complaint', 'Damaged parcel not accepted from '.$p->courier->name.' in '.$s->code.': '.$note);
-            ops_log("Parcel {$p->code} rejected as damaged in {$s->code}", $p);
+        return DB::transaction(function () use ($s, $p, $note, $what) {
+            $p->update(['complaint' => $what.' not accepted ('.$s->code.'): '.$note]);
+            $p->order->log('complaint', $what.' not accepted from '.$p->courier->name.' in '.$s->code.': '.$note);
+            app(Issues::class)->denied($p, $s->code, $note);
+            ops_log("Parcel {$p->code} not accepted in {$s->code}", $p);
             return $s->items()->create(['shipment_id' => $p->id, 'type' => 'rejected', 'note' => $note, 'user_id' => auth()->id()]);
         });
     }

@@ -47,6 +47,7 @@
                         <div class="my-1 border-t border-soft"></div>
                         <a href="{{ route('ops.labels.print', ['batches' => $b->id]) }}" target="_blank" class="rounded px-2 py-1.5 text-ink hover:bg-soft">Print labels</a>
                         <a href="{{ route('ops.trace', ['q' => $b->code]) }}" wire:navigate class="rounded px-2 py-1.5 text-ink hover:bg-soft">Trace</a>
+                        <x-ops.menu-item x-on:click="$dispatch('issue-create', { type: 'batch', id: {{ $b->id }} })">Create issue…</x-ops.menu-item>
                         @if ($b->remaining > 0)<div class="my-1 border-t border-soft"></div><x-ops.menu-item danger wire:click="markDepleted({{ $b->id }})" wire:confirm="Write off {{ $b->remaining }} pcs of {{ $b->code }}?">Mark depleted</x-ops.menu-item>@endif
                     </x-ops.row-menu></td>
                 </tr>

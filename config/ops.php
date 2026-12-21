@@ -5,6 +5,7 @@ return [
         ['label' => 'Dashboard',             'route' => 'ops.dashboard',        'match' => 'ops.dashboard|ops.trace'],
         ['label' => 'Product & Inventory',   'route' => 'ops.products.index',   'match' => 'ops.products.*|ops.attributes.*|ops.batches.*|ops.purchases.*|ops.supplier-returns.*'],
         ['label' => 'Orders & Packing',      'route' => 'ops.orders.index',     'match' => 'ops.orders.*|ops.packing.*|ops.returns.*|ops.exchanges.*'],
+        ['label' => 'Issues',                'route' => 'ops.issues.index',     'match' => 'ops.issues.*'],
         ['label' => 'Couriers',              'route' => 'ops.couriers.index',   'match' => 'ops.couriers.*'],
         ['label' => 'Users',                 'route' => 'ops.users.index',      'match' => 'ops.users.*|ops.customers.*|ops.suppliers.*|ops.blacklist.*'],
         ['label' => 'Accounts & Finance',    'route' => 'ops.accounts.index',   'match' => 'ops.accounts.*'],
@@ -87,14 +88,23 @@ return [
     // old-item return line of an exchange (ops_customer_returns.status)
     'return_status' => ['expected' => ['Coming back', 'warn'], 'received' => ['Received · inspect', 'info'], 'inspected' => ['Inspected', 'ok'], 'closed' => ['Closed', 'ok'], 'cancelled' => ['Cancelled', 'mute']],
 
+    // Issues (App\Models\Ops\Issue) — raised on a parcel, order, batch, product…; parcel / order issues are shown when the parcel comes back
+    'issue_types' => [
+        'damaged' => 'Damaged', 'missing_item' => 'Missing item', 'wrong_item' => 'Wrong item / size / colour', 'quality' => 'Quality / defect',
+        'customer_complaint' => 'Customer complaint', 'courier_complaint' => 'Courier problem', 'fraud' => 'Fake / fraud', 'payment' => 'Payment / COD', 'other' => 'Other',
+    ],
+    'issue_status' => ['open' => ['Open', 'bad'], 'in_progress' => ['In progress', 'warn'], 'resolved' => ['Resolved', 'ok'], 'closed' => ['Closed', 'mute']],
+    'issue_priority' => ['low' => ['Low', 'mute'], 'normal' => ['Normal', 'info'], 'high' => ['High', 'warn'], 'urgent' => ['Urgent', 'bad']],
+
     'notify_events' => [
         'newOrder' => ['New order', 'orders'], 'risky' => ['Risky customer order (<75%)', 'orders'], 'delay' => ['Parcel no movement 3 days', 'courier'],
         'returnIn' => ['Return received', 'returns'], 'lowStock' => ['Variant below threshold', 'stock'], 'settle' => ['Courier settlement / short paid', 'money'],
         'srUpdate' => ['Supplier return status changed', 'returns'], 'blacklist' => ['Blacklisted customer tried to order', 'orders'],
         'exchange' => ['Exchange old item overdue / refused', 'returns'],
+        'issue' => ['Issue opened (high / urgent)', 'orders'],
     ],
     'notify_categories' => ['orders' => 'Orders', 'stock' => 'Stock', 'courier' => 'Courier', 'returns' => 'Returns', 'money' => 'Money', 'system' => 'System'],
 
-    'modules' => ['Dashboard', 'Product & Inventory', 'Orders & Packing', 'Couriers', 'Users', 'Accounts & Finance', 'Reports', 'Storefront', 'Settings'],
+    'modules' => ['Dashboard', 'Product & Inventory', 'Orders & Packing', 'Issues', 'Couriers', 'Users', 'Accounts & Finance', 'Reports', 'Storefront', 'Settings'],
     'currency' => '৳',
 ];

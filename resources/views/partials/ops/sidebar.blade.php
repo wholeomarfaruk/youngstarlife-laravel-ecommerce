@@ -18,6 +18,7 @@
             <a href="{{ route($item['route']) }}" wire:navigate @click="$store.ui.nav=false"
                @class(['flex min-h-[36px] items-center gap-2 rounded px-2 py-1.5 font-medium max-lg:min-h-[44px]', 'bg-side-hover text-white hover:text-white' => $active, 'text-side-muted hover:text-white' => ! $active])>
                 <span class="mono w-3 text-2xs text-side-num">{{ $i + 1 }}</span>{{ $item['label'] }}
+                @if ($item['route'] === 'ops.issues.index' && ($openIssues = rescue(fn () => \App\Models\Ops\Issue::open()->count(), 0, false)))<span class="ml-auto rounded-full bg-bad px-1.5 text-2xs font-semibold leading-4 text-white">{{ $openIssues }}</span>@endif
             </a>
         @endforeach
     </nav>

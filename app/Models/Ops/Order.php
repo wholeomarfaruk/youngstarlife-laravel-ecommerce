@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany, HasOne};
 
 class Order extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     protected $guarded = [];
     protected $casts = ['placed_at' => 'datetime', 'tags' => 'array', 'is_draft' => 'bool', 'attribution' => 'array'];
 

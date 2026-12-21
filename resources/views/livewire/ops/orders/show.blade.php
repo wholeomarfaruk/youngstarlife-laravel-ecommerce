@@ -176,6 +176,7 @@
         </div>
         <div class="flex flex-col gap-3 max-lg:contents">
             @php($rate = $o->customer->delivery_rate)
+            <livewire:ops.issues.panel type="order" :subject-id="$o->id" :key="'issues-o'.$o->id" />
             <x-ops.card title="Customer" class="max-lg:-order-1">
                 <a href="{{ route('ops.customers.index', ['search' => $o->customer->phone]) }}" wire:navigate class="font-semibold">{{ $o->customer->name }}</a>
                 <div class="text-sm text-ink-muted">{{ $o->customer->orders_count }} orders · <span @class(['font-semibold', 'text-bad' => $rate !== null && $rate < .75, 'text-ok' => $rate !== null && $rate >= .9])>{{ $rate !== null ? round($rate * 100).'% delivered' : 'new customer' }}</span></div>

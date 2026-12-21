@@ -53,6 +53,7 @@
                     <td @class(['td text-sm', 'text-bad' => $p->isStuck(), 'text-ink-muted' => ! $p->isStuck()])>{{ ($p->status_updated_at ?? $p->updated_at)?->diffForHumans() }}</td>
                     <td class="td"><x-ops.row-menu>
                         <button type="button" wire:click="open({{ $p->id }})" class="rounded px-2 py-1.5 text-left hover:bg-soft">Details &amp; edit</button>
+                        <x-ops.menu-item x-on:click="$dispatch('issue-create', { type: 'parcel', id: {{ $p->id }} })">Create issue… @if ($p->issueCountCache)<span class="text-xs text-bad">{{ $p->issueCountCache }} open</span>@endif</x-ops.menu-item>
                         <a href="{{ route('ops.orders.parcel-labels', ['ids' => $p->order_id]) }}" target="_blank" class="rounded px-2 py-1.5 text-ink hover:bg-soft">Print label</a>
                         @if ($p->booked_at && ! $p->isFinal())<button type="button" wire:click="sync({{ $p->id }})" class="rounded px-2 py-1.5 text-left hover:bg-soft">Sync from {{ $p->courier->name }}</button>@endif
                         @if (! $p->handed_over_at && ! $p->isSuperseded() && $p->order->status === 'packed')<button type="button" wire:click="handOver({{ $p->id }})" class="rounded px-2 py-1.5 text-left hover:bg-soft">Mark handed over</button>@endif
@@ -90,6 +91,12 @@
                 <x-ops.field label="Tracking code" :error="$errors->first('edit.tracking')"><input wire:model="edit.tracking" class="input mono"></x-ops.field>
                 <x-ops.field label="Courier status" :error="$errors->first('edit.status')"><select wire:model="edit.status" class="input">@foreach (config('ops.courier_status') as $k => [$l])<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></x-ops.field>
                 <x-ops.field label="Complaint with courier (empty = none / closed)" class="sm:col-span-3" :error="$errors->first('edit.complaint')"><textarea wire:model="edit.complaint" rows="2" class="input" placeholder="Parcel stuck in transit for 5 days, rider never called…"></textarea></x-ops.field>
+            </div>
+
+            <div class="mt-4">
+                <div class="mb-1 flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-ink-muted"><span>Issues · parcel &amp; order</span>
+                    <button type="button" x-on:click="$dispatch('issue-create', { type: 'parcel', id: {{ $s->id }} })" class="normal-case tracking-normal text-brand">+ Create issue</button></div>
+                <x-ops.issue-list :issues="$this->currentIssues" :subject="true" empty="No issues on this parcel or its order." class="rounded-md border border-line" />
             </div>
 
             <div class="mt-4">

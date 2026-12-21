@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany};
 
 class Batch extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     protected $guarded = [];
     protected $casts = ['received_at' => 'datetime', 'labels_printed_at' => 'datetime'];
     public function variant(): BelongsTo { return $this->belongsTo(ProductVariant::class, 'variant_id'); }

@@ -2,11 +2,11 @@
 
 namespace App\Livewire\Ops\Returns;
 
-use App\Models\Ops\{Account, Batch, Courier, CustomerReturn, CustomerReturnItem, Order, OrderItem, ProductVariant, Shipment, Transaction};
-use App\Services\Ops\{ExchangeService, ReturnStock, StockService};
+use App\Models\Ops\{Account, Batch, Courier, CustomerReturn, CustomerReturnItem, Issue, Order, OrderItem, ProductVariant, Shipment, Transaction};
+use App\Services\Ops\{EntrySessions, ExchangeService, Issues, ReturnStock, StockService};
 use App\Livewire\Ops\Concerns\WithTable;
 use Illuminate\Support\Facades\DB;
-use Livewire\Attributes\{Computed, Layout, Title, Url};
+use Livewire\Attributes\{Computed, Layout, On, Title, Url};
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -37,6 +37,10 @@ class Receive extends Component
     public array $scannedIds = [];                     // shipments confirmed in this session
     #[Url(except: '')] public string $exchange = '';   // ?exchange=#1001-EX1 from the exchange order page
     public ?int $exchangeId = null;                    // exchange whose OLD item is being checked in
+    // issue gate: a scanned parcel with open issues (its own / its order's, "check when it comes back") waits for Receive or Deny receive
+    public ?int $gateId = null;                        // shipment waiting for the decision
+    public bool $resolveIssues = false;                // Receive → also mark its issues resolved
+    public string $denyNote = '';
 
     public function mount(): void
     {
@@ -68,11 +72,13 @@ class Receive extends Component
         $this->lines = $this->activeExchange?->exchangeLine?->items->mapWithKeys(fn ($i) => [$i->order_item_id => ['got' => true, 'condition' => 'good', 'reason' => $i->reason]])->all() ?? [];
         $this->note = ''; $this->photos = []; $this->stickers = [];
         $this->flash = ['tone' => 'info', 'title' => 'Exchange old item · '.$x->number.' (original '.$x->exchangeOf?->number.')', 'sub' => 'Check what the rider brought back. Untick what is missing — no refund, the customer has the new item.'];
+        if ($x->shipment) $this->openGate($x->shipment);
     }
 
     public function confirmExchange(): void
     {
         $x = $this->activeExchange; abort_unless($x, 422);
+        if ($this->gateBlocks()) return;
         $this->validate(['photos.*' => 'image|max:4096']);
         $conds = collect($this->lines)->map(fn ($l) => $l['got'] ? ($l['condition'] ?: null) : 'missing')->all();
         try {
@@ -82,8 +88,9 @@ class Receive extends Component
             $this->flash = ['tone' => 'bad', 'title' => 'Not received', 'sub' => collect($e->errors())->flatten()->first()]; return;
         }
         if ($x->shipment) $this->entrySession()->items()->create(['shipment_id' => $x->shipment->id, 'type' => 'returned', 'customer_return_id' => $line->id, 'note' => 'Exchange old item', 'user_id' => auth()->id()]);
+        if ($x->shipment) app(Issues::class)->received($x->shipment, $this->session, $this->resolveIssues);
         $this->logScan($line->code, 'Old item of '.$x->number, 'ok');
-        $this->reset('exchangeId', 'exchange', 'lines', 'stickers', 'note', 'photos'); unset($this->exchangeDue, $this->activeExchange, $this->received, $this->receivedCounts, $this->summary);
+        $this->reset('exchangeId', 'exchange', 'lines', 'stickers', 'note', 'photos', 'resolveIssues'); unset($this->exchangeDue, $this->activeExchange, $this->received, $this->receivedCounts, $this->summary);
         $this->flash = ['tone' => 'ok', 'title' => '✓ '.$line->code.' · old item of '.$x->number.' received', 'sub' => $line->status === 'inspected' ? 'Stock updated · exchange complete' : 'Set the condition below to finish'];
         $this->dispatch('toast', message: 'Exchange '.$x->number.' complete');
     }
@@ -99,7 +106,67 @@ class Receive extends Component
     {
         return Shipment::where('courier_id', $this->courier)->where(fn ($w) => self::comingBack($w))
             ->whereNotExists(fn ($q) => $q->from('ops_customer_returns')->whereColumn('ops_customer_returns.shipment_id', 'ops_shipments.id'))
-            ->with('order:id,number,customer_id,status,advance,cod,total,delivery_charge,exchange_of_id', 'order.customer:id,name', 'order.items.variant.product:id,name', 'order.items.allocations.batch:id,code,variant_id,supplier_id,purchase_order_id', 'order.items.allocations.batch.supplier:id,name', 'order.items.allocations.batch.purchaseOrder:id,number')->get();
+            ->with('order:id,number,customer_id,status,advance,cod,total,delivery_charge,exchange_of_id', 'order.customer:id,name', 'order.items.variant.product:id,name', 'order.items.allocations.batch:id,code,variant_id,supplier_id,purchase_order_id', 'order.items.allocations.batch.supplier:id,name', 'order.items.allocations.batch.purchaseOrder:id,number')->get()
+            ->tap(fn ($list) => Shipment::loadOpenIssues($list));
+    }
+
+    // ── issue gate
+
+    #[Computed] public function gateParcel(): ?Shipment { return $this->gateId ? Shipment::with('order:id,number,customer_id', 'order.customer:id,name', 'courier:id,name')->find($this->gateId) : null; }
+    #[Computed] public function gateIssues() { return $this->gateParcel ? Issue::forReceive($this->gateParcel) : collect(); }
+
+    /** parcels not accepted (denied) in this session — they stay with the courier, so "Finish session" doesn't claim them as missing */
+    #[Computed] public function deniedIds(): array
+    {
+        return \App\Models\Ops\CourierSession::where('code', $this->session)->first()?->items()->where('type', 'rejected')->pluck('shipment_id')->all() ?? [];
+    }
+
+    /** stop at a parcel with open issues: staff read them, then Receive or Deny receive. Returns the number of issues. */
+    protected function openGate(Shipment $s): int
+    {
+        $n = Issue::forReceive($s)->count();
+        $this->reset('denyNote', 'resolveIssues');
+        $this->gateId = $n ? $s->id : null; unset($this->gateParcel, $this->gateIssues);
+        if ($n) $this->flash = ['tone' => 'warn', 'title' => '⚠ '.$s->code.' has '.$n.' open issue'.($n > 1 ? 's' : ''), 'sub' => 'Read them below, then Receive or Deny receive'];
+        return $n;
+    }
+
+    protected function gateBlocks(): bool
+    {
+        if (! $this->gateId) return false;
+        $this->flash = ['tone' => 'warn', 'title' => 'Decide on the issues first', 'sub' => 'Receive or Deny receive the parcel'];
+        return true;
+    }
+
+    #[On('issues-updated')]
+    public function issuesChanged(): void
+    {
+        unset($this->gateIssues, $this->expected);
+        if ($this->gateId && $this->gateIssues->isEmpty()) $this->gateId = null;   // all issues resolved meanwhile
+    }
+
+    /** Receive: the parcel is taken in — go on checking its items (fast mode: confirm straight away) */
+    public function acceptGate(): void
+    {
+        $s = $this->gateParcel; if (! $s) { $this->gateId = null; return; }
+        $n = $this->gateIssues->count();
+        $this->gateId = null;
+        $this->flash = ['tone' => 'info', 'title' => 'Receiving '.$s->code.' with '.$n.' issue'.($n > 1 ? 's' : ''), 'sub' => 'Check the items against the issues, then confirm'];
+        $this->logScan($s->code, 'Receive despite issues', 'warn');
+        if ($this->fast) $this->exchangeId ? $this->confirmExchange() : $this->confirm();
+    }
+
+    /** Deny receive: not accepted from the courier → stays with them, complaint on the parcel, "denied" note on each issue */
+    public function denyGate(EntrySessions $svc): void
+    {
+        $s = $this->gateParcel; if (! $s) { $this->gateId = null; return; }
+        $why = trim($this->denyNote) ?: 'Open issues: '.Issues::summary($this->gateIssues);
+        try { $svc->reject($this->entrySession(), $s->load('order', 'courier'), mb_substr($why, 0, 230), 'Parcel'); }
+        catch (\Illuminate\Validation\ValidationException $e) { $this->flash = ['tone' => 'bad', 'title' => 'Could not deny '.$s->code, 'sub' => collect($e->errors())->flatten()->first()]; return; }
+        $this->cancelActive(); unset($this->deniedIds, $this->expected);
+        $this->logScan($s->code, 'Denied · not received', 'bad');
+        $this->flash = ['tone' => 'bad', 'title' => '✗ '.$s->code.' not received', 'sub' => 'Stays with '.$s->courier->name.' · complaint recorded on the parcel and its issues'];
+        $this->dispatch('issues-updated');
     }
 
     #[Computed] public function active(): ?Shipment { return $this->activeId ? ($this->expected->firstWhere('id', $this->activeId) ?? Shipment::with('order.items.variant.product', 'order.items.allocations.batch.supplier', 'order.items.allocations.batch.purchaseOrder', 'order.customer')->find($this->activeId)) : null; }
@@ -138,7 +205,7 @@ class Receive extends Component
         $done = CustomerReturn::where('session', $this->session)->with('items')->get();
         $items = $done->flatMap->items;
         return ['expected' => $this->expected->count() + $done->whereNotNull('shipment_id')->count(), 'received' => $done->count(), 'checking' => $this->activeId || $this->activeOrderId ? 1 : 0,
-            'not_scanned' => $this->expected->count() - ($this->activeId ? 1 : 0), 'restock' => $items->where('condition', 'good')->sum('qty'),
+            'not_scanned' => $this->expected->count() - ($this->activeId ? 1 : 0) - ($denied = $this->expected->whereIn('id', $this->deniedIds)->reject(fn ($s) => $s->id === $this->activeId)->count()), 'denied' => $denied, 'restock' => $items->where('condition', 'good')->sum('qty'),
             'damaged' => $items->whereIn('condition', ['damaged', 'used', 'broken'])->sum('qty'), 'unexpected' => count($this->unexpected), 'exchange' => $this->exchangeDue->count()];
     }
 
@@ -177,13 +244,14 @@ class Receive extends Component
             $w = \App\Services\Ops\EntrySessions::flagText($s);
             $this->flash = ['tone' => $w ? 'warn' : 'info', 'title' => 'Parcel matched · '.$s->code.' · '.$s->order->number.($w ? ' · ⚠ '.$w : ''), 'sub' => $this->fast ? 'Fast mode: all items good' : 'Scan each product inside'];
             $this->logScan($code, 'Parcel '.$s->code, 'info');
+            if ($this->openGate($s)) { $this->logScan($code, $s->code.' has open issues', 'warn'); return; }
             if ($this->fast) $this->confirm();
             return;
         }
         if ($this->exchangeId && ($x = $this->activeExchange) && $this->checkUnit($x->exchangeLine?->items->map->orderItem ?? collect(), $code, 'Not the old item of this exchange')) return;
         if (! $this->activeId && ! $this->activeOrderId && ! $this->exchangeId && ($x = app(ExchangeService::class)->findReceivable($code, $this->courier))) {
             $this->openExchange($x); $this->logScan($code, 'Exchange '.$x->number, 'info');
-            if ($this->fast) $this->confirmExchange();
+            if ($this->fast && ! $this->gateId) $this->confirmExchange();
             return;
         }
         if (($o = $this->activeOrder) && $this->checkUnit($o->items, $code, 'Wrong item for this parcel')) return;
@@ -233,7 +301,7 @@ class Receive extends Component
 
     public function markAllGood(): void { foreach ($this->lines as $id => $l) $this->lines[$id] = ['got' => true, 'condition' => 'good', 'reason' => $l['reason'] ?? '']; }
 
-    public function cancelActive(): void { $this->reset('activeId', 'activeOrderId', 'exchangeId', 'exchange', 'lines', 'stickers', 'note', 'photos', 'flash'); unset($this->active, $this->activeOrder, $this->activeExchange); }
+    public function cancelActive(): void { $this->reset('activeId', 'activeOrderId', 'exchangeId', 'exchange', 'lines', 'stickers', 'note', 'photos', 'flash', 'gateId', 'denyNote', 'resolveIssues'); unset($this->active, $this->activeOrder, $this->activeExchange, $this->gateParcel, $this->gateIssues); }
 
     /** what the customer paid that must come back (delivery charge is still billed) */
     public function refundFor(Order $o, array $returnedIds): int
@@ -247,6 +315,7 @@ class Receive extends Component
     public function confirm(): void
     {
         $o = $this->activeOrder; abort_unless($o, 422);
+        if ($this->gateBlocks()) return;
         $s = $this->activeId ? $this->active : null; $kept = $this->keptMode();
         $this->validate(['photos.*' => 'image|max:4096']);
         $returned = collect($this->lines)->filter(fn ($l) => $l['got'])->keys()->map(fn ($k) => (int) $k)->all();
@@ -286,12 +355,12 @@ class Receive extends Component
             ops_log("Return {$ret->code} received for {$o->number}", $ret);
             return $ret;
         });
-        if ($s) $this->scannedIds[] = $s->id;
+        if ($s) { $this->scannedIds[] = $s->id; app(Issues::class)->received($s, $this->session, $this->resolveIssues); }
         app(\App\Services\Ops\Blacklist::class)->autoCheck($o->customer);   // automation: auto-blacklist after repeated refusals
         ops_notify('returnIn', 'Return '.$ret->code.' received · '.$o->number.($ret->refund_amount ? ' · refund due '.tk($ret->refund_amount) : ''), route('ops.returns.receive', ['view' => $ret->refund_amount ? 'refund' : 'all']));
         $this->dispatch('toast', message: $ret->code.' received · stock updated');
         $this->logScan($ret->code, 'Confirmed '.$o->number, 'ok');
-        $this->reset('activeId', 'activeOrderId', 'lines', 'stickers', 'note', 'photos', 'order'); unset($this->expected, $this->received, $this->active, $this->activeOrder, $this->couriers, $this->summary);
+        $this->reset('activeId', 'activeOrderId', 'lines', 'stickers', 'note', 'photos', 'order', 'resolveIssues'); unset($this->expected, $this->received, $this->active, $this->activeOrder, $this->couriers, $this->summary);
         $this->flash = ['tone' => 'ok', 'title' => $ret->code.' received', 'sub' => $ret->refund_amount ? 'Prepaid — refund '.tk($ret->refund_amount).' due' : 'Scan the next parcel'];
     }
 
@@ -347,7 +416,7 @@ class Receive extends Component
 
     public function finishSession()
     {
-        $missing = $this->expected->reject(fn ($s) => $s->id === $this->activeId);
+        $missing = $this->expected->reject(fn ($s) => $s->id === $this->activeId || in_array($s->id, $this->deniedIds));   // denied parcels stay with the courier — not "missing"
         DB::transaction(function () use ($missing) {
             foreach ($missing as $s) {
                 $o = $s->order;

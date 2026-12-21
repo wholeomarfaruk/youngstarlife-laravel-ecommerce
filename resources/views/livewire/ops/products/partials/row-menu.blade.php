@@ -15,6 +15,7 @@
         <span class="flex items-center justify-between rounded px-2 py-1.5 text-ink-faint" title="Only Active products show on the website">Open in store <span>not active</span></span>
     @endif
     <x-ops.menu-item wire:click="duplicate({{ $p->id }})">Duplicate</x-ops.menu-item>
+    <x-ops.menu-item x-on:click="$dispatch('issue-create', { type: 'product', id: {{ $p->id }} })">Create issue…</x-ops.menu-item>
     <div class="my-1 border-t border-soft"></div>
     @foreach (['active' => 'Set active', 'draft' => 'Set draft'] as $st => $l)
         @if ($p->status !== $st)<x-ops.menu-item wire:click="setStatus({{ $p->id }}, '{{ $st }}')">{{ $l }}</x-ops.menu-item>@endif

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Supplier extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     use HasUserAccount;
     protected $guarded = [];
     protected $casts = ['is_active' => 'bool'];

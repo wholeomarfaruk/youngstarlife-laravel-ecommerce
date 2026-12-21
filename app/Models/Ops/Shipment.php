@@ -7,10 +7,13 @@ use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany};
 /** A parcel (P1005). */
 class Shipment extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     /** courier statuses after which the courier sends nothing new (no polling) */
     public const FINAL = ['delivered', 'partial_delivered', 'returned', 'cancelled', 'lost'];
 
     protected $guarded = [];
+    /** preloaded open-issue count (loadOpenIssues) — a plain property, never saved */
+    public ?int $issueCountCache = null;
 
     protected static function booted(): void
     {
@@ -63,14 +66,33 @@ class Shipment extends OpsModel
             ->where(fn ($w) => $w->where('status_updated_at', '<', $before)->orWhere(fn ($n) => $n->whereNull('status_updated_at')->where('updated_at', '<', $before)));
     }
 
-    /** Parcels → "Needs attention": stuck, on hold, failed delivery attempts, booking failed, or an open complaint */
+    /** Parcels → "Needs attention": stuck, on hold, failed delivery attempts, booking failed, an open complaint, or an open issue (on the parcel or its order) */
     public function scopeNeedsAttention($q)
     {
         return $q->whereNull('superseded_at')->whereNotIn('courier_status', self::FINAL)->where(fn ($w) => $w
             ->whereIn('id', static::query()->stuck()->select('id'))
             ->orWhere('courier_status', 'hold')->orWhere('failed_attempts', '>', 0)
             ->orWhere(fn ($b) => $b->whereNull('booked_at')->whereNotNull('booking_error'))
-            ->orWhereNotNull('complaint'));
+            ->orWhereNotNull('complaint')
+            ->orWhereIn('id', Issue::open()->whereNotNull('shipment_id')->select('shipment_id'))
+            ->orWhereIn('order_id', Issue::open()->whereNotNull('order_id')->whereNull('shipment_id')->select('order_id')));
+    }
+
+    /**
+     * open issues per parcel (its own + its order's) for a list, kept in $issueCountCache so attentionReasons() needs no query per row
+     * @param  \Illuminate\Support\Collection<Shipment>  $parcels
+     */
+    public static function loadOpenIssues($parcels): void
+    {
+        if ($parcels->isEmpty()) return;
+        $rows = Issue::open()->where(fn ($q) => $q->whereIn('shipment_id', $parcels->pluck('id'))->orWhere(fn ($o) => $o->whereIn('order_id', $parcels->pluck('order_id'))->whereNull('shipment_id')))
+            ->get(['id', 'order_id', 'shipment_id']);
+        foreach ($parcels as $p) $p->issueCountCache = $rows->filter(fn ($i) => (int) $i->shipment_id === (int) $p->id || (! $i->shipment_id && (int) $i->order_id === (int) $p->order_id))->count();
+    }
+
+    public function openIssueCount(): int
+    {
+        return $this->issueCountCache ??= Issue::open()->forParcel($this)->count();
     }
 
     /** why a parcel needs attention, for badges: ['Stuck 5 days', 'On hold', …] */
@@ -83,6 +105,7 @@ class Shipment extends OpsModel
             $this->failed_attempts ? $this->failed_attempts.' failed attempt'.($this->failed_attempts > 1 ? 's' : '') : null,
             ! $this->booked_at && $this->booking_error ? 'Booking failed' : null,
             $this->complaint ? 'Complaint open' : null,
+            ($n = $this->openIssueCount()) ? $n.' open issue'.($n > 1 ? 's' : '') : null,
         ]));
     }
 

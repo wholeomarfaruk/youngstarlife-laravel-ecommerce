@@ -2,26 +2,35 @@
 
 namespace App\Livewire\Ops\Couriers;
 
-use App\Models\Ops\{CourierSession, CourierSessionItem};
-use App\Services\Ops\EntrySessions;
+use App\Models\Ops\{CourierSession, CourierSessionItem, Issue, Shipment};
+use App\Services\Ops\{EntrySessions, Issues};
 use Illuminate\Validation\ValidationException;
-use Livewire\Attributes\{Computed, Layout};
+use Livewire\Attributes\{Computed, Layout, On, Url};
 use Livewire\Component;
 
-/** One entry session: scan parcels to send, receive returns, or reject damaged parcels. */
+/**
+ * One entry session: scan parcels to send, receive returns, or reject damaged parcels.
+ * Receiving a parcel with open issues (its own / its order's) first shows them: Receive or Deny receive.
+ */
 #[Layout('layouts.ops', ['module' => 'Couriers', 'title' => 'Entry session', 'tabs' => 'couriers'])]
 class SessionShow extends Component
 {
     public CourierSession $session;
-    public string $mode = 'sent';          // sent | returned | rejected
+    #[Url(except: 'sent')] public string $mode = 'sent';   // sent | returned | rejected (?mode=returned from Quick actions)
     public string $note = '';              // damage description (rejected) / optional return note
     public ?array $flash = null;
     public ?int $rejectId = null;          // parcel picked for "damaged · not received"
+    public ?int $gateId = null;            // returning parcel with open issues, waiting for Receive / Deny receive
+    public ?int $ackId = null;             // issues read → this parcel may be received
+    public bool $resolveIssues = false;
+    public string $denyNote = '';
 
-    public function mount(CourierSession $session): void { $this->session = $session->load('courier'); }
+    public function mount(CourierSession $session): void { $this->session = $session->load('courier'); if (! in_array($this->mode, ['sent', 'returned', 'rejected'], true)) $this->mode = 'sent'; }
 
     #[Computed] public function toSend() { return EntrySessions::toSend($this->session->courier_id); }
-    #[Computed] public function toReceive() { return EntrySessions::toReceive($this->session->courier_id); }
+    #[Computed] public function toReceive() { return EntrySessions::toReceive($this->session->courier_id)->tap(fn ($l) => Shipment::loadOpenIssues($l)); }
+    #[Computed] public function gateParcel(): ?Shipment { return $this->gateId ? Shipment::with('order.customer', 'courier')->find($this->gateId) : null; }
+    #[Computed] public function gateIssues() { return $this->gateParcel ? Issue::forReceive($this->gateParcel) : collect(); }
     #[Computed] public function items() { return $this->session->items()->with('shipment.order:id,number,customer_id', 'shipment.order.customer:id,name', 'customerReturn:id,code,refund_amount,refunded_at', 'customerReturn.items:id,customer_return_id,condition', 'user:id,name')->get(); }
     /** parcels already rejected in this session (still expected back) */
     #[Computed] public function rejectedIds() { return $this->items->where('type', 'rejected')->pluck('shipment_id')->all(); }
@@ -40,12 +49,19 @@ class SessionShow extends Component
         $svc = app(EntrySessions::class);
         try {
             if ($this->mode === 'rejected' && trim($this->note) === '') { $this->rejectId = $p->id; $this->flash = ['warn', $p->code.' · '.$p->order->number, 'Describe the damage, then press "Not received"']; return; }
+            // open issues on a returning parcel → show them first: Receive or Deny receive
+            if ($this->mode === 'returned' && $this->ackId !== $p->id && ($n = Issue::forReceive($p)->count())) {
+                $this->gateId = $p->id; $this->reset('denyNote', 'resolveIssues'); unset($this->gateParcel, $this->gateIssues);
+                $this->flash = ['warn', '⚠ '.$p->code.' · '.$p->order->number.' has '.$n.' open issue'.($n > 1 ? 's' : ''), 'Read them below, then Receive or Deny receive'];
+                return;
+            }
             match ($this->mode) {
                 'sent' => $svc->send($this->session, $p),
                 'returned' => $svc->receive($this->session, $p, $this->note ?: null),
                 'rejected' => $svc->reject($this->session, $p, $this->note),
             };
         } catch (ValidationException $e) {
+            $this->reset('gateId', 'ackId');   // next scan of this parcel shows its issues again
             $this->flash = ['bad', $p->code.' · '.$p->order->number, collect($e->errors())->flatten()->first()]; return;
         }
         $this->flash = match ($this->mode) {
@@ -53,8 +69,35 @@ class SessionShow extends Component
             'returned' => ($w = EntrySessions::flagText($p)) ? ['warn', '✓ '.$p->code.' received · ⚠ '.$w, $p->order->number.' · keep it apart and inspect it in Returns'] : ['ok', '✓ '.$p->code.' received back', $p->order->number.' · return created — inspect it in Returns'],
             'rejected' => ['bad', '✗ '.$p->code.' not received (damaged)', 'Complaint recorded · parcel stays with '.$this->session->courier->name],
         };
-        $this->reset('note', 'rejectId'); $this->refresh();
+        if ($this->mode === 'returned' && $this->ackId === $p->id && $this->resolveIssues) app(Issues::class)->resolveForParcel($p, $this->session->code);
+        $this->reset('note', 'rejectId', 'gateId', 'ackId', 'resolveIssues', 'denyNote'); $this->refresh();
+        $this->dispatch('issues-updated');
     }
+
+    /** issues read → receive the parcel */
+    public function acceptGate(): void
+    {
+        if (! $this->gateId) return;
+        $this->ackId = $this->gateId;
+        $this->act($this->gateId, 'returned');
+    }
+
+    /** not accepted because of its issues → stays with the courier, complaint + "denied" note on each issue */
+    public function denyGate(EntrySessions $svc): void
+    {
+        $p = $this->gateParcel; if (! $p) { $this->gateId = null; return; }
+        $why = trim($this->denyNote) ?: 'Open issues: '.Issues::summary($this->gateIssues);
+        try { $svc->reject($this->session, $p, mb_substr($why, 0, 230), 'Parcel'); }
+        catch (ValidationException $e) { $this->flash = ['bad', 'Could not deny '.$p->code, collect($e->errors())->flatten()->first()]; return; }
+        $this->flash = ['bad', '✗ '.$p->code.' not received', 'Stays with '.$this->session->courier->name.' · complaint recorded on the parcel and its issues'];
+        $this->reset('gateId', 'ackId', 'resolveIssues', 'denyNote'); $this->refresh();
+        $this->dispatch('issues-updated');
+    }
+
+    public function cancelGate(): void { $this->reset('gateId', 'ackId', 'resolveIssues', 'denyNote', 'flash'); }
+
+    #[On('issues-updated')]
+    public function issuesChanged(): void { unset($this->toReceive, $this->gateIssues); if ($this->gateId && $this->gateIssues->isEmpty()) $this->gateId = null; }
 
     /** before receiving: mark a returning parcel as damaged / inspect / keep separate, with a note */
     public function saveReturnNote(int $id, ?string $flag, ?string $note): void

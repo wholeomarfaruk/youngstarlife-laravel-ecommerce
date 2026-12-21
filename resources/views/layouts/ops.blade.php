@@ -25,6 +25,10 @@
     </main>
 </div>
 
+{{-- "Create issue" / "Issue" modals for every page: $dispatch('issue-create', { type, id }) · $dispatch('issue-open', { id }) --}}
+<livewire:ops.issues.manager />
+{{-- right-edge "Quick actions" tab: pickup to / receive from courier, pack, return receive, create issue, trace --}}
+<livewire:ops.quick-actions />
 @include('partials.ops.bottom-nav')
 @include('partials.ops.toasts')
 @include('partials.ops.push')

@@ -39,6 +39,9 @@ Route::get('returns/session/{session}/receipt', [PrintController::class, 'return
 Route::get('exchanges', P\Exchanges\Index::class)->name('exchanges.index');
 Route::get('labels/print', [PrintController::class, 'labels'])->name('labels.print');
 
+// Issues — on parcels, orders, batches, products… (modals: Issues\Manager in layouts.ops)
+Route::get('issues', P\Issues\Index::class)->name('issues.index');
+
 Route::get('couriers', P\Couriers\Index::class)->name('couriers.index');
 Route::get('couriers/sessions', P\Couriers\Sessions::class)->name('couriers.sessions');
 Route::get('couriers/sessions/{session}', P\Couriers\SessionShow::class)->name('couriers.session');

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Product extends OpsModel
 {
+    use \App\Models\Ops\Concerns\HasIssues;
     protected $guarded = [];
     use SoftDeletes;
     protected $casts = ['gallery' => 'array', 'dimensions' => 'array', 'tags' => 'array', 'sale_starts_at' => 'date', 'sale_ends_at' => 'date', 'requires_shipping' => 'bool', 'options' => 'array', 'sold_out' => 'bool'];
