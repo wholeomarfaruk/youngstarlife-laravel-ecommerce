@@ -107,7 +107,7 @@
                                 <span class="font-medium text-ink-3">{{ $o->shipment->courier?->name }}</span>
                                 <span class="mono">{{ $o->shipment->code }}</span>
                                 <x-ops.parcel-ref :s="$o->shipment" inline empty="" />
-                                <x-ops.badge map="courier_status" :status="$o->shipment->courier_status" />
+                                <x-ops.parcel-status :s="$o->shipment" :order="$o" />
                             </div>
                         @endif
                     </div>

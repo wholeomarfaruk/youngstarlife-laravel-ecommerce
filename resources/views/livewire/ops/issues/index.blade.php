@@ -38,7 +38,7 @@
                 <tr class="tr-hover" wire:key="i{{ $i->id }}">
                     <td class="td"><input type="checkbox" value="{{ $i->id }}" wire:model.live="selected" class="h-4 w-4 accent-ink"></td>
                     <td class="td max-w-[360px]"><button type="button" x-on:click="$dispatch('issue-open', { id: {{ $i->id }} })" class="mono font-semibold text-brand">{{ $i->code }}</button> <span class="font-medium">{{ $i->title }}</span>
-                        <div class="text-xs text-ink-muted">{{ config('ops.issue_types.'.$i->type, $i->type) }}@if ($i->check_on_receive && $i->isOpen()) · <span class="text-warn">⚠ checked at return</span>@endif</div>
+                        <div class="text-xs text-ink-muted">{{ $i->title !== $i->type_label ? $i->type_label.' · ' : '' }}@if ($i->check_on_receive && $i->isOpen())<span class="text-warn">⚠ checked at return</span>@endif</div>
                         @if ($i->description)<div class="truncate text-xs text-ink-3">{{ $i->description }}</div>@endif</td>
                     <td class="td"><span class="text-xs text-ink-muted">{{ \App\Models\Ops\Issue::SUBJECT_LABELS[$i->subject_key] ?? '' }}</span>
                         <div>@if ($i->subject_url)<a href="{{ $i->subject_url }}" wire:navigate class="mono font-medium">{{ $i->subject_label }}</a>@else<span class="mono">{{ $i->subject_label }}</span>@endif
@@ -67,7 +67,7 @@
                     <button type="button" x-on:click="$dispatch('issue-open', { id: {{ $i->id }} })" class="flex min-w-0 flex-1 flex-col gap-1 text-left">
                         <span class="flex flex-wrap items-center gap-1.5"><span class="mono font-semibold text-brand">{{ $i->code }}</span><x-ops.badge map="issue_status" :status="$i->status" />@if ($i->priority !== 'normal')<x-ops.badge map="issue_priority" :status="$i->priority" />@endif</span>
                         <span class="font-semibold leading-snug text-ink">{{ $i->title }}</span>
-                        <span class="text-xs text-ink-muted">{{ \App\Models\Ops\Issue::SUBJECT_LABELS[$i->subject_key] ?? '' }} <span class="mono text-ink-3">{{ $i->subject_label }}</span>@if ($i->order && $i->subject_key !== 'order') · <span class="mono">{{ $i->order->number }}</span>@endif · {{ config('ops.issue_types.'.$i->type, $i->type) }}</span>
+                        <span class="text-xs text-ink-muted">{{ \App\Models\Ops\Issue::SUBJECT_LABELS[$i->subject_key] ?? '' }} <span class="mono text-ink-3">{{ $i->subject_label }}</span>@if ($i->order && $i->subject_key !== 'order') · <span class="mono">{{ $i->order->number }}</span>@endif{{ $i->title !== $i->type_label ? ' · '.$i->type_label : '' }}</span>
                         @if ($i->check_on_receive && $i->isOpen())<span class="text-xs text-warn">⚠ checked at return</span>@endif
                         <span class="text-xs text-ink-muted">{{ $i->reporter?->name ?? 'System' }} · {{ $i->created_at->diffForHumans() }}@if ($i->assignee) · → {{ $i->assignee->name }}@endif</span>
                     </button>

@@ -85,7 +85,7 @@
                             @foreach ($ex->items as $it)<div class="mt-1 flex items-center gap-2">@if ($p = $it->variant->product)<img src="{{ $p->thumb_url }}" alt="" loading="lazy" class="h-8 w-8 rounded bg-soft object-cover">@endif<span>{{ $it->variant->label }} ×{{ $it->qty }}</span></div>@endforeach</div>
                     </div>
                     <div class="flex flex-wrap items-center gap-1.5 text-sm">
-                        @if ($xs)<span class="text-ink-muted">Parcel <span class="mono text-ink">{{ $xs->code }}</span> · {{ $xs->courier?->name }}@if ($xs->tracking || $xs->consignment_id) · <x-ops.parcel-ref :s="$xs" inline />@endif</span><x-ops.badge map="courier_status" :status="$xs->courier_status" />@endif
+                        @if ($xs)<span class="text-ink-muted">Parcel <span class="mono text-ink">{{ $xs->code }}</span> · {{ $xs->courier?->name }}@if ($xs->tracking || $xs->consignment_id) · <x-ops.parcel-ref :s="$xs" inline />@endif</span><x-ops.parcel-status :s="$xs" :order="$ex" />@endif
                         <span class="ml-auto flex flex-wrap gap-1.5">
                             @if ($ex->status === 'pending')<button wire:click="setStatus({{ $ex->id }}, 'confirmed')" class="btn-secondary btn-sm">Confirm</button>@endif
                             @if (in_array($ex->status, ['pending', 'confirmed']))<a href="{{ route('ops.packing.scan', ['order' => $ex->number]) }}" wire:navigate class="btn-secondary btn-sm">Pack & scan</a>@endif
@@ -199,7 +199,7 @@
                     <div class="flex flex-col gap-1 text-sm"><span>{{ $s->courier->name }} · <span class="mono">{{ $s->code }}</span></span>
                         @if ($s->consignment_id)<span class="text-ink-muted">Consignment <span class="mono text-ink">{{ $s->consignment_id }}</span> <button type="button" onclick="opsCopy('{{ $s->consignment_id }}')" class="text-xs text-brand">copy</button></span>@endif
                         @if ($s->tracking && $s->tracking !== $s->consignment_id)<span class="mono text-ink-muted">{{ $s->tracking }} <button type="button" onclick="opsCopy('{{ $s->tracking }}')" class="text-xs text-brand">copy</button></span>@endif
-                        <div class="flex flex-wrap items-center gap-1.5"><x-ops.badge map="courier_status" :status="$s->courier_status" />@if ($s->tracking_url)<a href="{{ $s->tracking_url }}" target="_blank" rel="noopener" class="text-xs">track ↗</a>@endif</div>
+                        <div class="flex flex-wrap items-center gap-1.5"><x-ops.parcel-status :s="$s" :order="$o" />@if ($s->tracking_url)<a href="{{ $s->tracking_url }}" target="_blank" rel="noopener" class="text-xs">track ↗</a>@endif</div>
                         <span class="text-xs text-ink-muted">Packed {{ $s->packed_at?->format('d M H:i') ?? '—' }}{{ $s->booked_at ? ' · sent '.$s->booked_at->format('d M H:i') : '' }}{{ $s->handed_over_at ? ' · handed over '.$s->handed_over_at->format('d M H:i') : '' }}{{ $s->delivered_at ? ' · delivered '.$s->delivered_at->format('d M') : '' }}</span>
                         @if ($s->charge)<span class="text-xs text-ink-muted">Delivery charge {{ tk($s->charge) }}@if (isset($s->courier_meta['collected'])) · collected {{ tk($s->courier_meta['collected']) }}@endif</span>@endif
                     </div>
@@ -323,7 +323,7 @@
                         <a href="{{ route('ops.trace', ['q' => $p->code]) }}" wire:navigate class="flex flex-col gap-0.5 border-t border-soft px-3.5 py-2 text-sm text-ink first:border-0 hover:bg-zebra">
                             <span class="flex items-center gap-2"><span class="mono font-semibold">{{ $p->code }}</span>
                                 <span class="text-xs text-ink-muted">{{ $p->order->exchange_of_id ? 'Exchange '.\Illuminate\Support\Str::afterLast($p->order->number, '-EX') : ($p->kind === 'resend' ? 'Re-send' : 'Delivery') }}</span>
-                                <span class="ml-auto"><x-ops.badge map="courier_status" :status="$p->courier_status" /></span></span>
+                                <span class="ml-auto"><x-ops.parcel-status :s="$p" /></span></span>
                             <span class="text-xs text-ink-muted">{{ $p->courier?->name }}@if ($p->tracking || $p->consignment_id) · <x-ops.parcel-ref :s="$p" inline />@endif · {{ $p->created_at->format('d M') }}@if ($p->isSuperseded()) · <span class="font-semibold text-warn">replaced {{ $p->superseded_at->format('d M') }}</span>@endif</span>
                         </a>
                     @endforeach

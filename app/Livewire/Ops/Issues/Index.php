@@ -44,7 +44,7 @@ class Index extends Component
     protected function base()
     {
         return Issue::query()
-            ->when($this->type, fn ($q, $t) => $q->where('type', $t))
+            ->when($this->type, fn ($q, $t) => $q->where(fn ($w) => $w->where('type', $t)->orWhereJsonContains('types', $t)))
             ->when($this->priority, fn ($q, $p) => $q->where('priority', $p))
             ->when($this->kind && isset(Issue::SUBJECTS[$this->kind]), fn ($q) => $q->where('subject_type', Issue::SUBJECTS[$this->kind]))
             ->when(trim($this->search), function ($q, $s) {

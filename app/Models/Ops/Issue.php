@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany, MorphTo};
 class Issue extends OpsModel
 {
     protected $guarded = [];
-    protected $casts = ['photos' => 'array', 'check_on_receive' => 'bool', 'resolved_at' => 'datetime'];
+    protected $casts = ['photos' => 'array', 'types' => 'array', 'check_on_receive' => 'bool', 'resolved_at' => 'datetime'];
 
     /** short key (used in URLs and $dispatch('issue-create', { type, id })) → model */
     public const SUBJECTS = [
@@ -46,6 +46,12 @@ class Issue extends OpsModel
     {
         return static::open()->forParcel($s)->where('check_on_receive', true)->with('reporter:id,name', 'subject')->latest('id')->get();
     }
+
+    /** every reason picked for this issue (older issues: just the one) */
+    public function allTypes(): array { return $this->types ?: [$this->type]; }
+    /** "Damaged · Wrong item / size / colour" */
+    public function getTypeLabelAttribute(): string { return self::typeLabels($this->allTypes()); }
+    public static function typeLabels(array $types): string { return collect($types)->map(fn ($t) => config('ops.issue_types.'.$t, $t))->join(' · '); }
 
     public function isOpen(): bool { return in_array($this->status, self::OPEN, true); }
 

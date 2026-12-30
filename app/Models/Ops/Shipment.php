@@ -28,6 +28,7 @@ class Shipment extends OpsModel
     public function settlement(): BelongsTo { return $this->belongsTo(CourierSettlement::class); }
     public function packer(): BelongsTo { return $this->belongsTo(\App\Models\User::class, 'packed_by'); }
     public function events(): HasMany { return $this->hasMany(ShipmentEvent::class)->latest('created_at')->latest('id'); }
+    public function returns(): HasMany { return $this->hasMany(CustomerReturn::class); }
     public function apiLogs(): HasMany { return $this->hasMany(CourierApiLog::class)->latest('created_at')->latest('id'); }
 
     /** next parcel code: P1001, P1002… */
@@ -41,6 +42,45 @@ class Shipment extends OpsModel
     public function isSuperseded(): bool { return $this->superseded_at !== null; }
 
     public function isFinal(): bool { return in_array($this->courier_status, self::FINAL, true); }
+
+    // ── return leg: a second track next to courier_status (what happened at the door) — derived from the return records, never stored
+
+    /** courier statuses that mean the parcel, or what the customer didn't keep, comes back to us */
+    public const COMING_BACK = ['returning', 'returned', 'cancelled', 'partial_delivered'];
+    /** out with the courier: comes back only when it was replaced by a re-send or its order was cancelled */
+    protected const OUT = ['picked_up', 'in_transit', 'out_for_delivery', 'hold'];
+
+    /** still to come back to us: nothing received yet */
+    public function scopeAwaitingReturn($q)
+    {
+        return $q->where(fn ($q) => $q->whereIn('courier_status', self::COMING_BACK)
+                ->orWhere(fn ($x) => $x->whereIn('courier_status', self::OUT)->where(fn ($w) => $w->whereNotNull('superseded_at')->orWhereHas('order', fn ($o) => $o->whereIn('status', ['cancelled', 'returning'])))))
+            ->whereNull('courier_meta->return_lost')
+            ->whereNotExists(fn ($r) => $r->from('ops_customer_returns')->whereColumn('ops_customer_returns.shipment_id', 'ops_shipments.id'));
+    }
+
+    /** back in our hands ("lost" parcels have a return record too — the courier claim — but nothing came back) */
+    public function scopeReturnReceived($q)
+    {
+        return $q->where('courier_status', '!=', 'lost')->whereExists(fn ($r) => $r->from('ops_customer_returns')->whereColumn('ops_customer_returns.shipment_id', 'ops_shipments.id'));
+    }
+
+    /** marked lost (the parcel, or the returning part of a partial delivery) and can still turn up */
+    public function isLost(): bool { return $this->returnLost() || ($this->courier_status === 'lost' && $this->returns->isEmpty()); }
+
+    /** partial delivery whose returning part an admin marked lost: the delivered part (and its COD) stays as it is */
+    public function returnLost(): bool { return isset(($this->courier_meta ?? [])['return_lost']); }
+
+    /** returning | received | lost | null — same rules as the two scopes. In lists eager load 'returns:id,shipment_id' (and pass the order if it isn't loaded). */
+    public function returnStage(?Order $order = null): ?string
+    {
+        if ($this->courier_status === 'lost') return null;
+        if ($this->returns->isNotEmpty()) return 'received';
+        if ($this->returnLost()) return 'lost';
+        if (in_array($this->courier_status, self::COMING_BACK, true)) return 'returning';
+        if (! in_array($this->courier_status, self::OUT, true)) return null;
+        return $this->isSuperseded() || in_array(($order ?? $this->order)?->status, ['cancelled', 'returning'], true) ? 'returning' : null;
+    }
 
     // ── parcel management: stuck / needs attention / contents
 

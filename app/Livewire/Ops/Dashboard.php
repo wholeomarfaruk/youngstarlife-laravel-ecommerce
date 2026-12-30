@@ -79,7 +79,7 @@ class Dashboard extends Component
                 'delivery_rate' => $closed ? (int) round($cur->del_n / $closed * 100) : null, 'return_rate' => $closed ? (int) round($cur->ret_n / $closed * 100) : null,
                 'cod_in_courier' => (int) Shipment::where(fn ($q) => $q->whereNotIn('courier_status', ['returned', 'cancelled', 'lost', 'returning']))->whereNull('settlement_id')->sum('cod_amount'),
                 'supplier_due' => (int) Supplier::sum('due'), 'customer_due' => (int) Customer::sum('due'),
-                'pending_returns' => Shipment::whereIn('courier_status', ['returning', 'returned', 'cancelled', 'partial_delivered'])->whereNotExists(fn ($q) => $q->from('ops_customer_returns')->whereColumn('ops_customer_returns.shipment_id', 'ops_shipments.id'))->count(),
+                'pending_returns' => Shipment::query()->awaitingReturn()->count(),
                 'receivable_courier' => (int) Shipment::where('courier_status', 'delivered')->whereNull('settlement_id')->sum('cod_amount'),
             ];
         });

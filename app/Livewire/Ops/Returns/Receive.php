@@ -16,14 +16,13 @@ class Receive extends Component
 {
     use WithTable, WithFileUploads;
 
-    public const RETURN_STATUSES = ['returning', 'returned', 'cancelled', 'partial_delivered'];
-
-    /** parcels to receive back: the courier is returning them, or they were replaced by a re-send while still out */
-    public static function comingBack($q) { return $q->whereIn('courier_status', self::RETURN_STATUSES)->orWhere(fn ($r) => $r->whereNotNull('superseded_at')->whereIn('courier_status', ['picked_up', 'in_transit', 'out_for_delivery', 'hold'])); }
+    public const RETURN_STATUSES = Shipment::COMING_BACK;
 
     #[Url] public ?int $courier = null;
     #[Url(except: '')] public string $order = '';     // ?order=#5 → manual return of a delivered order (Create return)
     #[Url(except: 'all')] public string $view = 'all'; // received panel chips: all | today | inspect | refund | damaged
+    #[Url(except: '')] public string $parcel = '';    // ?parcel=P1005 → open that parcel (Parcels → Receive return)
+    #[Url] public ?int $entry = null;                  // ?entry=ID → the courier entry session that sent the parcel here (recorded there, link back)
     public bool $fast = false;                         // parcel scan = all items good
     public ?int $activeId = null;                      // shipment being checked
     public ?int $activeOrderId = null;                 // manual (delivered order) return
@@ -47,6 +46,7 @@ class Receive extends Component
         $this->courier ??= $this->couriers->sortByDesc('returning')->first()?->id;   // open on the courier with the most parcels coming back
         if ($this->order && ($o = Order::live()->numbered($this->order)->first())) $this->openManual($o);
         if ($this->exchange && ($x = app(ExchangeService::class)->findReceivable($this->exchange))) $this->openExchange($x);
+        if ($this->parcel !== '') { $this->scan($this->parcel); $this->parcel = ''; }
     }
 
     // ── exchanges: the old item comes back after the new one was delivered (ExchangeService)
@@ -95,7 +95,7 @@ class Receive extends Component
         $this->dispatch('toast', message: 'Exchange '.$x->number.' complete');
     }
 
-    #[Computed] public function couriers() { return Courier::where('is_active', true)->withCount(['shipments as returning' => fn ($q) => $q->where(fn ($w) => self::comingBack($w))->whereNotExists(fn ($x) => $x->from('ops_customer_returns')->whereColumn('ops_customer_returns.shipment_id', 'ops_shipments.id'))])->orderBy('id')->get(['id', 'name', 'code']); }
+    #[Computed] public function couriers() { return Courier::where('is_active', true)->withCount(['shipments as returning' => fn ($q) => $q->awaitingReturn()])->orderBy('id')->get(['id', 'name', 'code']); }
 
     /** RRN-MMDD-NN (NN = courier position) */
     #[Computed] public function session(): string { $i = $this->couriers->search(fn ($c) => $c->id === $this->courier); return 'RRN-'.now()->format('md').'-'.str_pad((string) (($i === false ? 0 : $i) + 1), 2, '0', STR_PAD_LEFT); }
@@ -104,9 +104,8 @@ class Receive extends Component
     #[Computed]
     public function expected()
     {
-        return Shipment::where('courier_id', $this->courier)->where(fn ($w) => self::comingBack($w))
-            ->whereNotExists(fn ($q) => $q->from('ops_customer_returns')->whereColumn('ops_customer_returns.shipment_id', 'ops_shipments.id'))
-            ->with('order:id,number,customer_id,status,advance,cod,total,delivery_charge,exchange_of_id', 'order.customer:id,name', 'order.items.variant.product:id,name', 'order.items.allocations.batch:id,code,variant_id,supplier_id,purchase_order_id', 'order.items.allocations.batch.supplier:id,name', 'order.items.allocations.batch.purchaseOrder:id,number')->get()
+        return Shipment::where('courier_id', $this->courier)->awaitingReturn()
+            ->with('returns:id,shipment_id', 'order:id,number,customer_id,status,advance,cod,total,delivery_charge,exchange_of_id', 'order.customer:id,name', 'order.items.variant.product:id,name', 'order.items.allocations.batch:id,code,variant_id,supplier_id,purchase_order_id', 'order.items.allocations.batch.supplier:id,name', 'order.items.allocations.batch.purchaseOrder:id,number')->get()
             ->tap(fn ($list) => Shipment::loadOpenIssues($list));
     }
 
@@ -115,7 +114,7 @@ class Receive extends Component
     #[Computed] public function gateParcel(): ?Shipment { return $this->gateId ? Shipment::with('order:id,number,customer_id', 'order.customer:id,name', 'courier:id,name')->find($this->gateId) : null; }
     #[Computed] public function gateIssues() { return $this->gateParcel ? Issue::forReceive($this->gateParcel) : collect(); }
 
-    /** parcels not accepted (denied) in this session — they stay with the courier, so "Finish session" doesn't claim them as missing */
+    /** parcels not accepted (denied) in this session — they stay with the courier */
     #[Computed] public function deniedIds(): array
     {
         return \App\Models\Ops\CourierSession::where('code', $this->session)->first()?->items()->where('type', 'rejected')->pluck('shipment_id')->all() ?? [];
@@ -126,9 +125,10 @@ class Receive extends Component
     {
         $n = Issue::forReceive($s)->count();
         $this->reset('denyNote', 'resolveIssues');
-        $this->gateId = $n ? $s->id : null; unset($this->gateParcel, $this->gateIssues);
-        if ($n) $this->flash = ['tone' => 'warn', 'title' => '⚠ '.$s->code.' has '.$n.' open issue'.($n > 1 ? 's' : ''), 'sub' => 'Read them below, then Receive or Deny receive'];
-        return $n;
+        $this->gateId = $n || $s->isLost() ? $s->id : null; unset($this->gateParcel, $this->gateIssues);
+        if ($s->isLost()) $this->flash = ['tone' => 'warn', 'title' => '⚠ '.$s->code.' was marked lost', 'sub' => 'Is it really here? Then press Receive'];
+        elseif ($n) $this->flash = ['tone' => 'warn', 'title' => '⚠ '.$s->code.' has '.$n.' open issue'.($n > 1 ? 's' : ''), 'sub' => 'Read them below, then Receive or Deny receive'];
+        return $this->gateId ? max(1, $n) : 0;
     }
 
     protected function gateBlocks(): bool
@@ -142,7 +142,7 @@ class Receive extends Component
     public function issuesChanged(): void
     {
         unset($this->gateIssues, $this->expected);
-        if ($this->gateId && $this->gateIssues->isEmpty()) $this->gateId = null;   // all issues resolved meanwhile
+        if ($this->gateId && $this->gateIssues->isEmpty() && ! $this->gateParcel?->isLost()) $this->gateId = null;   // all issues resolved meanwhile
     }
 
     /** Receive: the parcel is taken in — go on checking its items (fast mode: confirm straight away) */
@@ -150,10 +150,46 @@ class Receive extends Component
     {
         $s = $this->gateParcel; if (! $s) { $this->gateId = null; return; }
         $n = $this->gateIssues->count();
+        if ($s->isLost()) { app(Issues::class)->found($s); unset($this->expected, $this->active, $this->activeOrder); }   // it turned up
         $this->gateId = null;
         $this->flash = ['tone' => 'info', 'title' => 'Receiving '.$s->code.' with '.$n.' issue'.($n > 1 ? 's' : ''), 'sub' => 'Check the items against the issues, then confirm'];
         $this->logScan($s->code, 'Receive despite issues', 'warn');
-        if ($this->fast) $this->exchangeId ? $this->confirmExchange() : $this->confirm();
+        if ($this->fast) { if ($this->exchangeId) $this->confirmExchange(); elseif ($this->fastFor($s)) $this->confirm(); }
+    }
+
+    /** Fast mode for this (active) parcel? A partial delivery, or one flagged damaged / inspect, is always checked by hand */
+    protected function fastFor(Shipment $s): bool
+    {
+        return $this->fast && ! $this->keptMode() && ! in_array($s->return_flag, ['damaged', 'inspect'], true);
+    }
+
+    /** every line starts as "damaged" (→ damaged stock); staff can still change one before confirming */
+    protected function linesDamaged(bool $got = false): void
+    {
+        foreach ($this->lines as $id => $l) $this->lines[$id] = ['got' => $got || $l['got'], 'condition' => 'damaged'] + $l;
+    }
+
+    /** Damaged: take the parcel in, its items as damaged — never confirmed automatically, even in Fast mode */
+    public function damagedGate(): void
+    {
+        if (! ($s = $this->gateParcel)) { $this->gateId = null; return; }
+        $fast = $this->fast; $this->fast = false;
+        $this->acceptGate();
+        $this->fast = $fast;
+        $this->linesDamaged(! $this->exchangeId && ! $this->keptMode());
+        $this->flash = ['tone' => 'warn', 'title' => 'Receiving '.$s->code.' as damaged', 'sub' => $this->keptMode() && ! $this->exchangeId ? 'Tick the items that came back, then confirm' : 'Change any item that is fine, then confirm'];
+    }
+
+    /** Lost: decided at the gate by an admin (the parcel's issue says why) */
+    public function lostGate(Issues $svc): void
+    {
+        $s = $this->gateParcel; if (! $s) { $this->gateId = null; return; }
+        try { $svc->lostAtGate($s); }
+        catch (\Illuminate\Validation\ValidationException $e) { $this->flash = ['tone' => 'bad', 'title' => 'Could not mark '.$s->code.' lost', 'sub' => collect($e->errors())->flatten()->first()]; return; }
+        $this->cancelActive(); unset($this->expected, $this->couriers);
+        $this->logScan($s->code, 'Marked lost', 'bad');
+        $this->flash = ['tone' => 'bad', 'title' => $s->code.' marked lost', 'sub' => 'Scan it again if it turns up'];
+        $this->dispatch('issues-updated');
     }
 
     /** Deny receive: not accepted from the courier → stays with them, complaint on the parcel, "denied" note on each issue */
@@ -211,9 +247,31 @@ class Receive extends Component
 
     protected function logScan(string $code, string $result, string $tone): void { array_unshift($this->log, [now()->format('H:i:s'), $code, $result, $tone]); $this->log = array_slice($this->log, 0, 30); }
 
+    /** units of this line that can come back now (kept-items mode: minus what came back before) */
+    public function maxQty(OrderItem $i): int { return $this->keptMode() ? max(0, (int) $i->qty - (int) $i->returned_qty) : (int) $i->qty; }
+
+    /** units ticked as returned on this line, within 0…max */
+    public function lineQty(OrderItem $i): int
+    {
+        $l = $this->lines[$i->id] ?? null; $max = $this->maxQty($i);
+        return $l && $l['got'] ? min($max, max(1, (int) ($l['qty'] ?? $max))) : 0;
+    }
+
+    /** [order_item_id => units returned] of the ticked lines */
+    public function returnedQtys(Order $o): array { return $o->items->mapWithKeys(fn ($i) => [$i->id => $this->lineQty($i)])->filter()->all(); }
+
+    /** a product scanned while checking: ticks its line. Partial / customer return: each scan of the item counts one unit */
+    protected function tickUnit(OrderItem $i, int $variantId): void
+    {
+        $l = $this->lines[$i->id] ?? [];
+        if (! $this->exchangeId && ($max = $this->maxQty($i)) < 1) return;   // all units of this line came back before
+        if (! $this->exchangeId && $this->keptMode() && $i->variant_id == $variantId) $this->lines[$i->id]['qty'] = empty($l['got']) ? 1 : min($max, (int) ($l['qty'] ?? 0) + 1);
+        $this->lines[$i->id]['got'] = true;
+    }
+
     protected function startLines(Order $o, bool $got): void
     {
-        $this->lines = $o->items->mapWithKeys(fn ($i) => [$i->id => ['got' => $got, 'condition' => 'good', 'reason' => 'Customer Changed Mind']])->all();
+        $this->lines = $o->items->mapWithKeys(fn ($i) => [$i->id => ['got' => $got && $this->maxQty($i) > 0, 'qty' => $this->maxQty($i), 'condition' => 'good', 'reason' => 'Customer Changed Mind']])->all();
         $this->note = ''; $this->photos = []; $this->stickers = [];
     }
 
@@ -230,22 +288,25 @@ class Receive extends Component
     {
         $code = trim($code); if ($code === '') return;
         $up = strtoupper($code); $num = preg_replace('/^\D+/', '', $code);
-        $matches = fn ($p) => in_array($up, array_filter([strtoupper($p->code), strtoupper((string) $p->tracking), strtoupper((string) $p->consignment_id), strtoupper($p->order->number)])) || ($num !== '' && preg_replace('/^\D+/', '', $p->order->number) === $num && ctype_digit($num));
+        // a parcel code / tracking / CID is that parcel only: P1005 must not open order #1005
+        $isParcel = Shipment::where('code', $code)->orWhere('tracking', $code)->orWhere('consignment_id', $code)->exists();
+        $matches = fn ($p) => in_array($up, array_filter([strtoupper($p->code), strtoupper((string) $p->tracking), strtoupper((string) $p->consignment_id), strtoupper($p->order->number)])) || (! $isParcel && $num !== '' && preg_replace('/^\D+/', '', $p->order->number) === $num && ctype_digit($num));
         $s = $this->expected->first($matches);
         if (! $s && ! $this->activeId && ! $this->activeOrderId) {   // parcel belongs to another courier's list → switch to that courier
-            $other = Shipment::where(fn ($w) => self::comingBack($w))->where('courier_id', '!=', $this->courier)
-                ->whereNotExists(fn ($q) => $q->from('ops_customer_returns')->whereColumn('ops_customer_returns.shipment_id', 'ops_shipments.id'))
+            $other = Shipment::query()->awaitingReturn()
                 ->with('order:id,number')->get()->first($matches);
             if ($other) { $this->courier = $other->courier_id; unset($this->expected, $this->active, $this->session); $s = $this->expected->firstWhere('id', $other->id); }
         }
         if ($s) {
             $this->activeId = $s->id; $this->activeOrderId = null; unset($this->active, $this->activeOrder);
-            $this->startLines($s->order, $this->fast);
+            $fast = $this->fastFor($s);
+            $this->startLines($s->order, $fast);
+            if ($s->return_flag === 'damaged') $this->linesDamaged();
             $w = \App\Services\Ops\EntrySessions::flagText($s);
-            $this->flash = ['tone' => $w ? 'warn' : 'info', 'title' => 'Parcel matched · '.$s->code.' · '.$s->order->number.($w ? ' · ⚠ '.$w : ''), 'sub' => $this->fast ? 'Fast mode: all items good' : 'Scan each product inside'];
+            $this->flash = ['tone' => $w ? 'warn' : 'info', 'title' => 'Parcel matched · '.$s->code.' · '.$s->order->number.($w ? ' · ⚠ '.$w : ''), 'sub' => $fast ? 'Fast mode: all items good' : ($this->keptMode() ? 'Partial delivery: tick only the items that came back' : 'Scan each product inside')];
             $this->logScan($code, 'Parcel '.$s->code, 'info');
             if ($this->openGate($s)) { $this->logScan($code, $s->code.' has open issues', 'warn'); return; }
-            if ($this->fast) $this->confirm();
+            if ($fast) $this->confirm();
             return;
         }
         if ($this->exchangeId && ($x = $this->activeExchange) && $this->checkUnit($x->exchangeLine?->items->map->orderItem ?? collect(), $code, 'Not the old item of this exchange')) return;
@@ -255,7 +316,20 @@ class Receive extends Component
             return;
         }
         if (($o = $this->activeOrder) && $this->checkUnit($o->items, $code, 'Wrong item for this parcel')) return;
-        if (! $this->activeId && ! $this->activeOrderId && ($o = Order::live()->numbered($code)->first()) && in_array($o->status, ['delivered', 'partially_delivered'])) { $this->openManual($o); $this->logScan($code, 'Manual return '.$o->number, 'info'); return; }
+        if (! $this->activeId && ! $this->activeOrderId && ! $this->exchangeId && ($known = EntrySessions::find($code, true)) && $known->isLost()) {   // a lost parcel turned up: its issue first, then Receive / Deny
+            if ($known->courier_id !== $this->courier) { $this->courier = $known->courier_id; unset($this->expected, $this->session); }
+            $this->activeId = $known->id; unset($this->active, $this->activeOrder);
+            $this->startLines($known->order, $this->fastFor($known));
+            if ($known->return_flag === 'damaged') $this->linesDamaged();
+            $this->openGate($known); $this->logScan($code, $known->code.' was marked lost', 'warn');
+            return;
+        }
+        if (! $this->activeId && ! $this->activeOrderId && ! $isParcel && ($o = Order::live()->numbered($code)->first()) && in_array($o->status, ['delivered', 'partially_delivered'])) { $this->openManual($o); $this->logScan($code, 'Manual return '.$o->number, 'info'); return; }
+        if (! $this->activeId && ! $this->activeOrderId && ! $this->exchangeId && ($known = EntrySessions::find($code))) {   // our parcel, just not due back
+            $this->flash = ['tone' => 'warn', 'title' => $known->code.' · '.$known->order->number, 'sub' => EntrySessions::whyNotBack($known)];
+            $this->logScan($code, 'Not due back', 'warn');
+            return;
+        }
         if (! in_array($code, $this->unexpected)) $this->unexpected[] = $code;
         $this->flash = ['tone' => 'bad', 'title' => 'Not in this courier\'s return list', 'sub' => $code.' · added to unexpected scans'];
         $this->logScan($code, 'Unexpected', 'bad');
@@ -274,14 +348,14 @@ class Receive extends Component
         if ($b && ($i = $items->first(fn ($i) => $packed($i)->contains('batch_id', $b->id)))) {
             $max = (int) $packed($i)->where('batch_id', $b->id)->sum('qty');
             if (($this->stickers[$i->id][$b->id] ?? 0) < $max) $this->stickers[$i->id][$b->id] = ($this->stickers[$i->id][$b->id] ?? 0) + 1;
-            $this->lines[$i->id]['got'] = true;
+            $this->tickUnit($i, $v->id);
             $this->flash = ['tone' => 'ok', 'title' => '✓ '.$v->label.' · batch '.$b->code, 'sub' => 'Goes back to batch '.$b->code.' ('.($b->supplier?->name ?? 'no supplier').')'];
             $this->logScan($code, '✓ '.$v->label.' · '.$b->code, 'ok');
             return true;
         }
         $i = $items->first(fn ($i) => $i->variant_id == $v->id || $packed($i)->contains(fn ($a) => $a->batch?->variant_id == $v->id));   // combos: a component's batch
         if (! $i) { $this->flash = ['tone' => 'bad', 'title' => $wrong, 'sub' => $v->label.($b ? ' · batch '.$b->code : '')]; $this->logScan($code, 'Wrong item', 'bad'); return true; }
-        $this->lines[$i->id]['got'] = true;
+        $this->tickUnit($i, $v->id);
         $sent = $packed($i)->map(fn ($a) => $a->batch?->code)->filter()->unique()->join(', ');
         $this->flash = $b
             ? ['tone' => 'warn', 'title' => '✓ '.$v->label.' — but sticker '.$b->code.' was not packed in this parcel', 'sub' => 'Restocks to '.($sent ?: 'its packed batch').' (where the stock was deducted). Check the unit is really ours.']
@@ -299,15 +373,15 @@ class Receive extends Component
             'scanned' => (int) ($this->stickers[$i->id][$b] ?? 0)])->values()->all();
     }
 
-    public function markAllGood(): void { foreach ($this->lines as $id => $l) $this->lines[$id] = ['got' => true, 'condition' => 'good', 'reason' => $l['reason'] ?? '']; }
+    public function markAllGood(): void { foreach ($this->lines as $id => $l) $this->lines[$id] = ['got' => ($l['qty'] ?? 1) !== 0, 'condition' => 'good', 'reason' => $l['reason'] ?? ''] + $l; }
 
     public function cancelActive(): void { $this->reset('activeId', 'activeOrderId', 'exchangeId', 'exchange', 'lines', 'stickers', 'note', 'photos', 'flash', 'gateId', 'denyNote', 'resolveIssues'); unset($this->active, $this->activeOrder, $this->activeExchange, $this->gateParcel, $this->gateIssues); }
 
-    /** what the customer paid that must come back (delivery charge is still billed) */
-    public function refundFor(Order $o, array $returnedIds): int
+    /** what the customer paid that must come back (delivery charge is still billed). $returned: order_item_id => units */
+    public function refundFor(Order $o, array $returned): int
     {
         $paid = $o->advance + (in_array($o->status, ['delivered']) || $o->payment_status === 'paid' ? $o->cod : 0);
-        $kept = $o->items->reject(fn ($i) => in_array($i->id, $returnedIds))->sum(fn ($i) => $i->qty * $i->unit_price);
+        $kept = $o->items->sum(fn ($i) => max(0, $i->qty - ($returned[$i->id] ?? 0)) * $i->unit_price);
         $keptValue = $kept ? max(0, $kept - $o->discount) + $o->delivery_charge : $o->delivery_charge;
         return max(0, $paid - $keptValue);
     }
@@ -318,12 +392,18 @@ class Receive extends Component
         if ($this->gateBlocks()) return;
         $s = $this->activeId ? $this->active : null; $kept = $this->keptMode();
         $this->validate(['photos.*' => 'image|max:4096']);
-        $returned = collect($this->lines)->filter(fn ($l) => $l['got'])->keys()->map(fn ($k) => (int) $k)->all();
+        foreach ($o->items as $i) {   // a cleared or impossible number is never guessed
+            $l = $this->lines[$i->id] ?? null; $max = $this->maxQty($i);
+            if ($l && $l['got'] && (! ctype_digit((string) ($l['qty'] ?? $max)) || (int) ($l['qty'] ?? $max) < 1 || (int) ($l['qty'] ?? $max) > $max)) {
+                $this->flash = ['tone' => 'bad', 'title' => 'Check the quantity of '.$i->variant?->label, 'sub' => $max ? 'Write how many came back: 1 to '.$max : 'All units of this item came back before — untick it']; return;
+            }
+        }
+        $returned = $this->returnedQtys($o);   // order_item_id => units
         if ($kept && ! $returned) { $this->flash = ['tone' => 'warn', 'title' => 'Tick at least one returned item', 'sub' => 'Unticked items stay with the customer']; return; }
         $stock = app(StockService::class);
         $replaced = $s?->isSuperseded();   // parcel replaced by a re-send: restock it, the order is already on its new parcel
         $ret = DB::transaction(function () use ($o, $s, $kept, $returned, $stock, $replaced) {
-            $all = count($returned) === $o->items->count();
+            $all = $o->items->every(fn ($i) => ($returned[$i->id] ?? 0) >= $i->qty);
             $type = $replaced ? 'resend' : ($o->exchange_of_id ? 'exchange' : ($all ? 'full' : 'partial'));
             $ret = CustomerReturn::create(['code' => 'R'.(CustomerReturn::max('id') + 1001), 'order_id' => $o->id, 'shipment_id' => $s?->id ?? $o->shipment?->id, 'courier_id' => $s?->courier_id ?? $o->shipment?->courier_id,
                 'session' => $s ? $this->session : null, 'rider' => $this->rider ?: null, 'type' => $type, 'status' => 'inspected', 'note' => $this->note ?: null, 'received_by' => auth()->id(),
@@ -335,8 +415,10 @@ class Receive extends Component
                 $action = $cond ? config("ops.return_conditions.$cond.1") : null;
                 // one row per batch the units came from (stickers scanned here, else the batches THIS parcel was packed from) →
                 // good units back into exactly those batches, damaged ones booked on them
-                ReturnStock::record($ret, $i, $i->qty, $cond, ['reason' => $cond === 'missing' ? 'Missing in parcel' : $l['reason'], 'action' => $action], $this->stickers[$i->id] ?? [], $s?->id);
-                if ($l['got'] && ! $replaced) $i->increment('returned_qty', $i->qty);
+                $n = $l['got'] ? $returned[$i->id] : (int) $i->qty;
+                ReturnStock::record($ret, $i, $n, $cond, ['reason' => $cond === 'missing' ? 'Missing in parcel' : $l['reason'], 'action' => $action], $this->stickers[$i->id] ?? [], $s?->id);
+                if (! $kept && $n < $i->qty) ReturnStock::record($ret, $i, $i->qty - $n, 'missing', ['reason' => 'Missing in parcel', 'action' => config('ops.return_conditions.missing.1')], [], $s?->id);   // fewer units than were packed
+                if ($l['got'] && ! $replaced) $i->increment('returned_qty', $n);
             }
             $partial = $kept && ! $all;
             if ($replaced) {
@@ -351,7 +433,7 @@ class Receive extends Component
             // delivery rate counts courier outcomes only: a parcel coming back = returned; partial parcel = delivered (customer kept some).
             // A customer returning an already-delivered order (manual) doesn't change it.
             if ($s && $s->courier_status !== 'delivered' && ! $o->exchange_of_id) $partial ? $o->customer()->increment('delivered_count') : $o->customer()->increment('returned_count');   // refused exchanges don't count against the delivery rate
-            if ($s) $this->entrySession()->items()->create(['shipment_id' => $s->id, 'type' => 'returned', 'customer_return_id' => $ret->id, 'user_id' => auth()->id()]);   // Couriers → Entry sessions
+            if ($s) ($this->fromSession($s) ?? $this->entrySession())->items()->create(['shipment_id' => $s->id, 'type' => 'returned', 'customer_return_id' => $ret->id, 'user_id' => auth()->id()]);   // Couriers → Entry sessions
             ops_log("Return {$ret->code} received for {$o->number}", $ret);
             return $ret;
         });
@@ -405,7 +487,6 @@ class Receive extends Component
         $this->dispatch('toast', message: 'Refunded '.tk($r->refund_amount).' via '.$via);
     }
 
-    /** unscanned expected parcels = missing → courier claim; then print the session receipt */
     /** the Couriers → Entry sessions record for this receiving session */
     protected function entrySession(): \App\Models\Ops\CourierSession
     {
@@ -414,26 +495,25 @@ class Receive extends Component
         return $es;
     }
 
+    /** the open entry session this parcel was scanned in (?entry=) */
+    protected function fromSession(?Shipment $s = null): ?\App\Models\Ops\CourierSession
+    {
+        $es = $this->entry ? \App\Models\Ops\CourierSession::where('status', 'open')->find($this->entry) : null;
+        return $es && (! $s || $s->courier_id === $es->courier_id) ? $es : null;
+    }
+
+    #[Computed] public function backSession(): ?\App\Models\Ops\CourierSession { return $this->fromSession(); }
+
+    /** close the session and print its receipt. Parcels that didn't come stay as they are — only an admin marks a parcel lost (Create issue → Parcel lost) */
     public function finishSession()
     {
-        $missing = $this->expected->reject(fn ($s) => $s->id === $this->activeId || in_array($s->id, $this->deniedIds));   // denied parcels stay with the courier — not "missing"
-        DB::transaction(function () use ($missing) {
-            foreach ($missing as $s) {
-                $o = $s->order;
-                $ret = CustomerReturn::create(['code' => 'R'.(CustomerReturn::max('id') + 1001), 'order_id' => $o->id, 'shipment_id' => $s->id, 'courier_id' => $s->courier_id, 'session' => $this->session, 'rider' => $this->rider ?: null,
-                    'type' => 'full', 'status' => 'inspected', 'note' => 'Not handed over in session '.$this->session.' — courier claim', 'received_by' => auth()->id(), 'refund_amount' => 0]);
-                foreach ($o->items as $i) ReturnStock::record($ret, $i, $i->qty, 'missing', ['reason' => 'Missing in parcel', 'action' => 'courier_claim'], [], $s->id);
-                $s->update(['courier_status' => 'lost', 'status_updated_at' => now(), 'complaint' => 'Courier claim: parcel not returned ('.$this->session.')']);
-                $o->log('return', 'Parcel '.$s->code.' not returned by courier → courier claim');
-                $this->entrySession()->items()->create(['shipment_id' => $s->id, 'type' => 'rejected', 'customer_return_id' => $ret->id, 'note' => 'Missing — courier claim', 'user_id' => auth()->id()]);
-            }
-        });
+        $left = $this->expected->reject(fn ($s) => in_array($s->id, $this->deniedIds))->count();   // still to come — they keep their status
         \App\Models\Ops\CourierSession::where('code', $this->session)->update(['status' => 'closed', 'closed_at' => now()]);
-        ops_log("Finished return session {$this->session} · ".$missing->count().' missing parcels claimed');
+        ops_log("Finished return session {$this->session} · ".$left.' parcels still to come');
         $session = $this->session;
         if (! CustomerReturn::where('session', $session)->exists()) { $this->dispatch('toast', message: 'Session closed — nothing was received', type: 'bad'); return null; }
         $this->reset('log', 'unexpected', 'scannedIds', 'rider'); unset($this->expected, $this->couriers, $this->summary, $this->received);
-        $this->dispatch('toast', message: 'Session '.$session.' finished · '.$missing->count().' courier claims');
+        $this->dispatch('toast', message: 'Session '.$session.' finished'.($left ? ' · '.$left.' still to come' : ''));
         $this->js("window.open('".route('ops.returns.receipt', $session)."', '_blank')");
     }
 

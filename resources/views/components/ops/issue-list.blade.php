@@ -9,7 +9,7 @@
                 @if ($i->priority !== 'normal')<x-ops.badge map="issue_priority" :status="$i->priority" />@endif
                 <span class="min-w-0 font-medium">{{ $i->title }}</span>
             </div>
-            <div class="text-xs text-ink-muted">{{ config('ops.issue_types.'.$i->type, $i->type) }}@if ($subject) · on {{ \App\Models\Ops\Issue::SUBJECT_LABELS[$i->subject_key] ?? '' }} <span class="mono">{{ $i->subject_label }}</span>@endif · {{ $i->reporter?->name ?? 'System' }} · {{ $i->created_at->diffForHumans() }}</div>
+            <div class="text-xs text-ink-muted">{{ $i->title !== $i->type_label ? $i->type_label.' · ' : '' }}@if ($subject)on {{ \App\Models\Ops\Issue::SUBJECT_LABELS[$i->subject_key] ?? '' }} <span class="mono">{{ $i->subject_label }}</span> · @endif{{ $i->reporter?->name ?? 'System' }} · {{ $i->created_at->diffForHumans() }}</div>
             @if ($i->description)<div class="text-xs text-ink-3">{{ \Illuminate\Support\Str::limit($i->description, 180) }}</div>@endif
         </div>
     @empty

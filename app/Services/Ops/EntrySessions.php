@@ -23,10 +23,10 @@ class EntrySessions
     public static function toReceive(int $courierId)
     {
         $returning = static::returningQuery()->where('courier_id', $courierId)
-            ->with('order:id,number,customer_id,status,exchange_of_id', 'order.customer:id,name,area', 'order.events')->orderBy('status_updated_at')->get()
+            ->with('order:id,number,customer_id,status,exchange_of_id', 'order.customer:id,name,area', 'order.events', 'returns:id,shipment_id')->orderBy('status_updated_at')->get()
             ->each(fn ($p) => $p->return_reason = static::reason($p));
         // delivered exchanges: the rider brings back the customer's OLD item
-        $exchange = static::exchangeOldQuery()->where('courier_id', $courierId)->with('order:id,number,customer_id,status,exchange_of_id,exchange_state', 'order.customer:id,name,area', 'order.exchangeLine.items.orderItem.variant.product:id,name')->get()
+        $exchange = static::exchangeOldQuery()->where('courier_id', $courierId)->with('order:id,number,customer_id,status,exchange_of_id,exchange_state', 'order.customer:id,name,area', 'order.exchangeLine.items.orderItem.variant.product:id,name', 'returns:id,shipment_id')->get()
             ->each(fn ($p) => $p->return_reason = 'Exchange · collect old item: '.$p->order->exchangeLine?->items->map(fn ($i) => $i->orderItem->variant->label.' ×'.$i->qty)->join(', '));
         return $returning->concat($exchange)->values();
     }
@@ -46,10 +46,7 @@ class EntrySessions
      */
     public static function returningQuery()
     {
-        return Shipment::query()
-            ->where(fn ($q) => $q->whereIn('courier_status', Receive::RETURN_STATUSES)
-                ->orWhere(fn ($x) => $x->whereIn('courier_status', ['picked_up', 'in_transit', 'out_for_delivery', 'hold'])->where(fn ($w) => $w->whereNotNull('superseded_at')->orWhereHas('order', fn ($o) => $o->whereIn('status', ['cancelled', 'returning'])))))   // replaced by a re-send = coming back
-            ->whereNotExists(fn ($q) => $q->from('ops_customer_returns')->whereColumn('ops_customer_returns.shipment_id', 'ops_shipments.id'));
+        return Shipment::query()->awaitingReturn();
     }
 
     /** why this parcel is coming back */
@@ -70,14 +67,28 @@ class EntrySessions
         return ($p->superseded_at ? 'Replaced parcel (order re-sent) · ' : '').($o->exchange_of_id ? 'Exchange · ' : '').$base;
     }
 
-    /** scanned text → parcel (parcel code, tracking, order number #1042 / 1042) */
-    public static function find(string $code): ?Shipment
+    /** scanned but not expected back — why, in words for the person scanning */
+    public static function whyNotBack(Shipment $p): string
+    {
+        if ($p->courier_status !== 'lost' && ($r = $p->returns()->latest('id')->first())) return 'Already received · '.$r->code.' · '.($r->received_at ?? $r->created_at)?->format('d M, H:i');
+        if ($p->returnLost()) return 'Its return was marked lost — press "Found" on the parcel (Orders → Parcels) to receive it';
+        return match ($p->courier_status) {
+            'pending' => 'Still with us — not handed over to the courier yet',
+            'delivered' => 'Delivered to the customer — not coming back with the courier',
+            'lost' => 'Closed as lost earlier (courier claim)',
+            default => 'Not coming back — on its way to the customer ('.config('ops.courier_status.'.$p->courier_status.'.0', $p->courier_status).')',
+        };
+    }
+
+    /** scanned text → parcel (parcel code, tracking, order number #1042 / 1042). $returning: when several match (re-sent order), the one coming back first. */
+    public static function find(string $code, bool $returning = false): ?Shipment
     {
         $code = trim($code); if ($code === '') return null;
         if ($x = app(ExchangeService::class)->findReceivable($code)) return $x->shipment;   // exchange parcel / exchange no. / original no. while the old item is due
         $num = ltrim($code, '#');
-        return Shipment::where('code', $code)->orWhere('tracking', $code)->orWhere('consignment_id', $code)
-            ->orWhereHas('order', fn ($o) => $o->whereIn('number', [$code, '#'.$num, $num]))->latest('id')->first();
+        $q = Shipment::where(fn ($w) => $w->where('code', $code)->orWhere('tracking', $code)->orWhere('consignment_id', $code)
+            ->orWhereHas('order', fn ($o) => $o->whereIn('number', [$code, '#'.$num, $num])))->latest('id');
+        return ($returning ? (clone $q)->awaitingReturn()->first() : null) ?? $q->first();
     }
 
     public function send(CourierSession $s, Shipment $p): CourierSessionItem
@@ -103,12 +114,15 @@ class EntrySessions
             });
         }
         if (! static::returningQuery()->whereKey($p->id)->exists())
-            throw ValidationException::withMessages(['scan' => $p->code.' is not expected back ('.config('ops.courier_status.'.$p->courier_status.'.0', $p->courier_status).')']);
+            throw ValidationException::withMessages(['scan' => static::whyNotBack($p)]);
+        // the customer kept some items: which ones came back has to be ticked (else everything would count as returned)
+        if ($p->courier_status === 'partial_delivered' && ! $p->isSuperseded())
+            throw ValidationException::withMessages(['scan' => $p->code.' is a partial delivery — receive it in Return receive and tick only the items that came back']);
         return DB::transaction(function () use ($s, $p, $note) {
             $o = $p->order()->with('items')->first();
             $ret = CustomerReturn::create(['code' => 'R'.(CustomerReturn::max('id') + 1001), 'order_id' => $o->id, 'shipment_id' => $p->id, 'courier_id' => $p->courier_id,
                 'session' => $s->code, 'rider' => $s->rider, 'type' => $o->exchange_of_id ? 'exchange' : 'full', 'status' => 'received', 'note' => collect([static::flagText($p), $note])->filter()->join(' · ') ?: null, 'received_by' => auth()->id(),
-                'refund_amount' => (new Receive)->refundFor($o, $o->items->pluck('id')->all())]);
+                'refund_amount' => (new Receive)->refundFor($o, $o->items->pluck('qty', 'id')->all())]);
             foreach ($o->items as $i) {
                 // one row per batch this parcel was packed from; inspected later (no stock change until a condition is set)
                 ReturnStock::record($ret, $i, (int) $i->qty, null, ['reason' => 'Returned by courier'], [], $p->id);
@@ -160,9 +174,13 @@ class EntrySessions
                 foreach ($r->items as $ri) $ri->orderItem()->decrement('returned_qty', $ri->qty);
                 $it->update(['customer_return_id' => null]);
                 $r->items()->delete(); $r->delete();
-                $p->update(['courier_status' => 'returning', 'status_updated_at' => now()]);
-                $o->update(['status' => 'returning']);
-                if ($o->customer->returned_count > 0) $o->customer()->decrement('returned_count');
+                if ($p->courier_status === 'partial_delivered') {   // the kept part stays delivered, the rest is coming back again
+                    if ($o->customer->delivered_count > 0) $o->customer()->decrement('delivered_count');
+                } else {
+                    $p->update(['courier_status' => 'returning', 'status_updated_at' => now()]);
+                    $o->update(['status' => 'returning']);
+                    if ($o->customer->returned_count > 0) $o->customer()->decrement('returned_count');
+                }
                 $o->log('return', 'Return '.$r->code.' undone in '.$it->session->code.' — parcel still with courier');
                 ops_log("Return {$r->code} undone in {$it->session->code}", $p);
             }

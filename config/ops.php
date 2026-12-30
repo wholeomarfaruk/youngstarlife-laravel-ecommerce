@@ -44,6 +44,8 @@ return [
         'out_for_delivery' => ['Out for delivery', 'warn'], 'delivered' => ['Delivered', 'ok'], 'partial_delivered' => ['Partial delivered', 'warn'],
         'hold' => ['Hold', 'warn'], 'returning' => ['Returning', 'bad'], 'returned' => ['Returned', 'bad'], 'cancelled' => ['Cancelled', 'mute'], 'lost' => ['Lost', 'bad'],
     ],
+    // the way back, shown next to the courier status (Shipment::returnStage)
+    'parcel_return' => ['returning' => ['Returning', 'warn'], 'received' => ['Return received', 'ok'], 'lost' => ['Return lost', 'bad']],
     'payment_status' => ['pending' => ['Unpaid', 'mute'], 'partial' => ['Partial', 'warn'], 'paid' => ['Paid', 'ok'], 'failed' => ['Failed', 'bad'], 'refunded' => ['Refunded', 'info']],
     'sources' => ['facebook' => 'Facebook', 'website' => 'Website', 'instagram' => 'Instagram', 'phone' => 'Phone'],
     'product_types' => ['simple' => 'Simple', 'variable' => 'Variable', 'combo' => 'Combo'],
@@ -91,7 +93,7 @@ return [
     // Issues (App\Models\Ops\Issue) — raised on a parcel, order, batch, product…; parcel / order issues are shown when the parcel comes back
     'issue_types' => [
         'damaged' => 'Damaged', 'missing_item' => 'Missing item', 'wrong_item' => 'Wrong item / size / colour', 'quality' => 'Quality / defect',
-        'customer_complaint' => 'Customer complaint', 'courier_complaint' => 'Courier problem', 'fraud' => 'Fake / fraud', 'payment' => 'Payment / COD', 'other' => 'Other',
+        'customer_complaint' => 'Customer complaint', 'courier_complaint' => 'Courier problem', 'lost' => 'Parcel lost', 'fraud' => 'Fake / fraud', 'payment' => 'Payment / COD', 'other' => 'Other',
     ],
     'issue_status' => ['open' => ['Open', 'bad'], 'in_progress' => ['In progress', 'warn'], 'resolved' => ['Resolved', 'ok'], 'closed' => ['Closed', 'mute']],
     'issue_priority' => ['low' => ['Low', 'mute'], 'normal' => ['Normal', 'info'], 'high' => ['High', 'warn'], 'urgent' => ['Urgent', 'bad']],

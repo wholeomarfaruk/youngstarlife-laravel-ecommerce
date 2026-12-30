@@ -1,4 +1,5 @@
 <div class="flex flex-col gap-3">
+    @if ($bs = $this->backSession)<a href="{{ route('ops.couriers.session', ['session' => $bs, 'mode' => 'returned']) }}" wire:navigate class="btn-secondary self-start">← Back to session {{ $bs->code }}</a>@endif
     {{-- Session bar --}}
     <section class="card flex flex-wrap items-end gap-3 px-3 py-2.5">
         <div class="flex flex-col gap-0.5"><span class="text-xs text-ink-muted">Receiving from</span>
@@ -28,12 +29,14 @@
             @if ($gateId && ($gs = $this->gateParcel))
                 @php($gi = $this->gateIssues)
                 <section class="card border-2 border-warn">
-                    <div class="card-head"><span class="font-semibold text-warn">⚠ {{ $gi->count() }} open issue{{ $gi->count() > 1 ? 's' : '' }} · <span class="mono">{{ $gs->code }}</span> · <span class="mono">{{ $gs->order->number }}</span> · {{ $gs->order->customer?->name }}</span>
+                    <div class="card-head"><span class="font-semibold text-warn">⚠ {{ $gs->isLost() ? 'Marked lost' : $gi->count().' open issue'.($gi->count() > 1 ? 's' : '') }} · <span class="mono">{{ $gs->code }}</span> · <span class="mono">{{ $gs->order->number }}</span> · {{ $gs->order->customer?->name }}</span>
                         <button wire:click="cancelActive" class="btn-ghost btn-sm">Cancel</button></div>
                     <x-ops.issue-list :issues="$gi" />
                     <div class="flex flex-wrap items-center gap-2 border-t border-soft p-3">
                         <label class="flex cursor-pointer items-center gap-1.5 text-sm"><input type="checkbox" wire:model="resolveIssues" class="h-5 w-5 accent-brand"> Mark these issues resolved once received</label>
                         <button wire:click="acceptGate" class="btn-primary min-h-[44px] w-full min-[480px]:ml-auto min-[480px]:min-h-0 min-[480px]:w-auto">✓ Receive</button>
+                        <button type="button" wire:click="damagedGate" class="btn-secondary min-h-[44px] w-full text-warn min-[480px]:min-h-0 min-[480px]:w-auto">Receive as damaged</button>
+                        @if ($gi->isNotEmpty() && \App\Services\Ops\Issues::canMarkLost() && ! \App\Services\Ops\Issues::lostBlocked($gs))<button type="button" wire:click="lostGate" wire:confirm="Mark {{ $gs->code }} as lost?" class="btn-secondary min-h-[44px] w-full text-bad min-[480px]:min-h-0 min-[480px]:w-auto">Lost</button>@endif
                     </div>
                     <div class="flex flex-wrap items-center gap-2 border-t border-soft bg-bad-bg p-3">
                         <input wire:model="denyNote" class="input min-h-[44px] min-w-0 flex-[1_1_200px] min-[480px]:min-h-0" placeholder="Why it is not accepted (empty = the issues above)">
@@ -70,15 +73,18 @@
                 <section class="card border-ink">
                     <div class="card-head"><span class="font-semibold">{{ $p ? 'Checking' : 'Customer return' }} @if ($p)<span class="mono">{{ $p->code }}</span> · @endif{{ $o->number }} · {{ $o->customer->name }}</span>
                         <div class="flex gap-1.5"><button wire:click="cancelActive" class="btn-ghost btn-sm">Cancel</button><button wire:click="markAllGood" class="btn-secondary btn-sm">Mark all good</button><button wire:click="confirm" wire:loading.attr="disabled" @disabled($gateId) class="btn-primary">Confirm parcel</button></div></div>
-                    @php($refund = $this->refundFor($o, collect($lines)->filter(fn ($l) => $l['got'])->keys()->map(fn ($k) => (int) $k)->all()))
+                    @php($refund = $this->refundFor($o, $this->returnedQtys($o)))
                     @if ($o->advance > 0 || $refund > 0)<div class="mx-3.5 mt-3 rounded-md bg-warn-bg px-3 py-2 text-sm text-warn">Customer paid {{ tk($o->advance + ($o->payment_status === 'paid' ? $o->cod : 0)) }} in advance. Delivery charge {{ tk($o->delivery_charge) }} is still billed → refund {{ tk($refund) }} after confirming.</div>@endif
                     <p class="px-3.5 pt-2 text-xs text-ink-muted">{{ $kept ? 'Tick the items that came back. Unticked items stay with the customer (partial).' : 'Tick each item found in the parcel. Unticked items are recorded as Missing → courier claim.' }}</p>
                     <div class="overflow-x-auto">@foreach ($o->items as $i)
-                        @php($l = $lines[$i->id] ?? ['got' => false, 'condition' => 'good', 'reason' => '']) @php($bp = $this->batchPreview($i, (int) $i->qty, $p?->id)) @php($codes = collect($bp)->pluck('code')->filter()->join(', '))
+                        @php($l = $lines[$i->id] ?? ['got' => false, 'condition' => 'good', 'reason' => '']) @php($bp = $this->batchPreview($i, $this->lineQty($i) ?: (int) $i->qty, $p?->id)) @php($codes = collect($bp)->pluck('code')->filter()->join(', '))
                         @php($act = $l['got'] ? config('ops.return_conditions.'.($l['condition'] ?: 'none')) : ($kept ? null : config('ops.return_conditions.missing')))
                         <div @class(['grid min-w-[860px] grid-cols-[24px_minmax(160px,1fr)_170px_150px_150px_130px] items-center gap-2.5 border-b border-soft px-3 py-2', 'bg-brand-tint' => $l['got']])>
-                            <input type="checkbox" wire:model.live="lines.{{ $i->id }}.got" class="h-5 w-5 accent-brand">
-                            <div><div class="font-medium">{{ $i->variant->label }} × {{ $i->qty }}</div><div class="mono text-xs text-ink-muted">{{ $i->variant->barcode ?: $i->variant->sku }}</div></div>
+                            <input type="checkbox" wire:model.live="lines.{{ $i->id }}.got" @disabled($this->maxQty($i) < 1) class="h-5 w-5 accent-brand">
+                            <div><div class="font-medium">{{ $i->variant->label }} × {{ $i->qty }}</div><div class="mono text-xs text-ink-muted">{{ $i->variant->barcode ?: $i->variant->sku }}</div>
+                                @php($max = $this->maxQty($i))
+                                @if ($max < 1)<div class="text-xs text-ink-muted">Already came back</div>
+                                @elseif ($l['got'] && $i->qty > 1)<label class="mt-1 flex items-center gap-1.5 text-sm"><span>Came back</span><input type="number" inputmode="numeric" min="1" max="{{ $max }}" wire:model.live.debounce.400ms="lines.{{ $i->id }}.qty" class="input py-1" style="width:4.5rem"><span class="text-ink-muted">of {{ $max }}</span></label>@endif</div>
                             <div class="text-sm">@include('livewire.ops.returns.partials.batch-preview', ['bp' => $bp])</div>
                             <select wire:model="lines.{{ $i->id }}.reason" class="input py-1">@foreach (ops_setting('returns.reasons', config('ops.return_reasons')) as $r)<option>{{ $r }}</option>@endforeach</select>
                             <select wire:model.live="lines.{{ $i->id }}.condition" class="input py-1"><option value="">Not inspected</option>@foreach (config('ops.return_conditions') as $k => [$lbl]) @continue($k === 'missing')<option value="{{ $k }}">{{ $lbl }}</option>@endforeach</select>
@@ -97,7 +103,7 @@
                     @php($denied = in_array($s->id, $this->deniedIds))
                     <tr @class(['tr-hover cursor-pointer', 'opacity-60' => $denied]) wire:click="scan('{{ $s->code }}')" wire:key="ex{{ $s->id }}"><td class="td mono font-semibold">{{ $s->code }}@if ($s->issueCountCache)<div class="font-sans text-xs font-normal text-warn">⚠ {{ $s->issueCountCache }} open issue{{ $s->issueCountCache > 1 ? 's' : '' }}</div>@endif</td><td class="td text-xs"><x-ops.parcel-ref :s="$s" /></td><td class="td">{{ $s->order->number }} · {{ $s->order->customer->name }}</td>
                         <td class="td">{{ $s->order->exchange_of_id ? 'Exchange' : ($s->courier_status === 'partial_delivered' ? 'Partial' : 'Full') }}</td><td class="td text-right">{{ $s->order->items->sum('qty') }}</td><td class="td text-right">{{ tk($s->charge) }}</td>
-                        <td class="td">@if ($gateId === $s->id)<x-ops.badge tone="warn">Issues · decide</x-ops.badge>@elseif ($activeId === $s->id)<x-ops.badge tone="info">Checking</x-ops.badge>@elseif ($denied)<x-ops.badge tone="bad">Denied · not received</x-ops.badge>@else<x-ops.badge map="courier_status" :status="$s->courier_status" />@endif</td></tr>
+                        <td class="td">@if ($gateId === $s->id)<x-ops.badge tone="warn">Issues · decide</x-ops.badge>@elseif ($activeId === $s->id)<x-ops.badge tone="info">Checking</x-ops.badge>@elseif ($denied)<x-ops.badge tone="bad">Denied · not received</x-ops.badge>@else<x-ops.parcel-status :s="$s" />@endif</td></tr>
                 @empty <x-ops.empty colspan="7" title="No parcels coming back from this courier" hint="" /> @endforelse
                 </x-ops.table>
             </x-ops.card>
@@ -148,7 +154,7 @@
                 @foreach ([['Expected', $sm['expected'], 'ink'], ['Exchange old items due', $sm['exchange'], 'warn'], ['Received', $sm['received'], 'ok'], ['Checking', $sm['checking'], 'info'], ['Not scanned', $sm['not_scanned'], 'warn'], ['Denied (issues)', $sm['denied'], 'bad'], ['To restock', $sm['restock'], 'ok'], ['To damaged', $sm['damaged'], 'bad'], ['Unexpected', $sm['unexpected'], 'bad']] as [$l, $v, $tone])
                     <div class="flex justify-between border-t border-soft px-3.5 py-1.5 text-sm first:border-0"><span>{{ $l }}</span><span class="font-semibold tabular-nums text-{{ $tone }}">{{ $v }}</span></div>
                 @endforeach
-                <div class="border-t border-soft p-3"><button wire:click="finishSession" wire:confirm="Finish {{ $this->session }}? Parcels not scanned ({{ $sm['not_scanned'] }}) are recorded as missing → courier claim." class="btn-dark w-full">Finish session → receipt</button><p class="mt-1.5 text-xs text-ink-muted">Stock is added only after a physical scan. Delivery charge is still billed.</p></div>
+                <div class="border-t border-soft p-3"><button wire:click="finishSession" wire:confirm="Finish {{ $this->session }}? Parcels not received yet ({{ $sm['not_scanned'] }}) stay in the return list as they are." class="btn-dark w-full">Finish session → receipt</button><p class="mt-1.5 text-xs text-ink-muted">Stock is added only after a physical scan. Delivery charge is still billed.</p></div>
             </x-ops.card>
             <x-ops.card title="Scan log" flush>
                 @forelse ($log as [$t, $code, $res, $tone])<div class="grid grid-cols-[60px_1fr] gap-2 border-t border-soft px-3.5 py-1.5 text-xs first:border-0"><span class="mono text-ink-muted">{{ $t }}</span><span><span class="mono">{{ $code }}</span> · <span class="text-{{ $tone }}">{{ $res }}</span></span></div>

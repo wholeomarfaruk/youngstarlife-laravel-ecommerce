@@ -70,7 +70,7 @@ class Index extends Component
     #[Computed]
     public function exchanges()
     {
-        return Order::live()->whereNotNull('exchange_of_id')->with('exchangeOf:id,number', 'customer:id,name,phone', 'items.variant.product:id,name', 'shipment:id,order_id,code,courier_id,courier_status,delivered_at', 'shipment.courier:id,name', 'exchangeLine.items.orderItem.variant.product:id,name')
+        return Order::live()->whereNotNull('exchange_of_id')->with('exchangeOf:id,number', 'customer:id,name,phone', 'items.variant.product:id,name', 'shipment:id,order_id,code,courier_id,courier_status,delivered_at,superseded_at,return_flag,courier_meta', 'shipment.courier:id,name', 'shipment.returns:id,shipment_id', 'exchangeLine.items.orderItem.variant.product:id,name')
             ->when($this->state === 'open', fn ($q) => $q->whereIn('exchange_state', ['awaiting', 'out', 'collecting', 'refused']))
             ->when($this->state === 'overdue', fn ($q) => $q->whereIn('id', app(ExchangeService::class)->overdueQuery()->select('id')))
             ->when(! in_array($this->state, ['open', 'overdue', 'all']), fn ($q) => $q->where('exchange_state', $this->state))

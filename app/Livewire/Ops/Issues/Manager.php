@@ -31,7 +31,7 @@ class Manager extends Component
     public string $noteText = '';
     public string $resolution = '';
 
-    protected const BLANK = ['type' => 'damaged', 'priority' => 'normal', 'title' => '', 'description' => '', 'check_on_receive' => true, 'assigned_to' => ''];
+    protected const BLANK = ['types' => [], 'priority' => 'normal', 'description' => '', 'check_on_receive' => true, 'assigned_to' => ''];
 
     #[Computed] public function subject() { return $this->subjectKey && $this->subjectId ? Issues::subject($this->subjectKey, $this->subjectId) : null; }
     #[Computed] public function current(): ?Issue { return $this->viewId ? Issue::with('subject', 'reporter:id,name', 'assignee:id,name', 'resolver:id,name', 'notes.user:id,name', 'shipment:id,code,order_id', 'order:id,number')->find($this->viewId) : null; }
@@ -76,21 +76,28 @@ class Manager extends Component
         $subject = $this->subject;
         if (! $subject) { $this->addError('code', 'Pick what the issue is about first'); return; }
         $this->validate([
-            'f.type' => 'required|in:'.implode(',', array_keys(config('ops.issue_types'))),
+            'f.types' => 'required|array|min:1', 'f.types.*' => 'in:'.implode(',', array_keys(config('ops.issue_types'))),
             'f.priority' => 'required|in:'.implode(',', array_keys(config('ops.issue_priority'))),
-            'f.title' => 'nullable|max:160', 'f.description' => 'nullable|max:2000',
+            'f.description' => 'nullable|max:2000',
             'f.assigned_to' => 'nullable|exists:users,id', 'photos.*' => 'image|max:4096',
-        ]);
+        ], ['f.types.required' => 'Pick at least one reason.']);
         // parcel issue raised "for the whole order" → it belongs to the order (shown on every parcel of it)
         if ($this->subjectKey === 'parcel' && $this->scope === 'order') $subject = $subject->order ?? $subject;
+        // "Parcel lost" raised by an admin marks the parcel lost; from other staff it is only a report
+        $lost = in_array('lost', $this->f['types'], true) && Issues::canMarkLost() ? Issues::lostParcel($subject) : null;
+        if ($lost && ($why = Issues::lostBlocked($lost))) { $this->addError('f.types', $why); return; }
         $data = $this->f;
-        $data['title'] = trim($data['title']) ?: config('ops.issue_types.'.$data['type']);
+        $data['title'] = Issue::typeLabels($data['types']);   // no title to type: the reasons name the issue
         $data['photos'] = collect($this->photos)->map->store('issues', 'public')->all();
-        $issue = $svc->create($subject, $data);
+        $issue = \Illuminate\Support\Facades\DB::transaction(function () use ($svc, $subject, $data, $lost) {
+            $issue = $svc->create($subject, $data);
+            if ($lost) $svc->markLost($lost, $issue);
+            return $issue;
+        });
         if (in_array($issue->priority, ['high', 'urgent'])) ops_notify('issue', 'Issue '.$issue->code.' ('.$issue->priority.') on '.$issue->subject_label.': '.$issue->title, route('ops.issues.index', ['open' => $issue->id]));
         $this->closeModal('issue-form');
         $this->dispatch('issues-updated');
-        $this->dispatch('toast', message: 'Issue '.$issue->code.' opened on '.$issue->subject_label);
+        $this->dispatch('toast', message: 'Issue '.$issue->code.' opened on '.$issue->subject_label.($lost ? ' · '.$lost->code.' marked lost' : ''));
     }
 
     // ── one issue

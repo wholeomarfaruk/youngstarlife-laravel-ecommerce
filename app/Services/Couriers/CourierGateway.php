@@ -145,11 +145,22 @@ class CourierGateway
         if (! empty($extra['charge'])) { $patch['charge'] = $extra['charge']; }
         if (isset($extra['collected'])) $patch['courier_meta'] = $this->mergeMeta($s, ['collected' => $extra['collected']]);
         if ($patch) $s->update($patch);
+        if ($status && $this->isReturnLeg($s, $status)) $status = null;   // timeline line only
         $changed = $status && $this->workflow->courierStatus($s, $status, $s->courier->name.($source === 'webhook' ? ' webhook' : ' sync'));
         if ($changed && $status === 'delivered' && isset($extra['collected']) && $extra['collected'] !== (int) $s->cod_amount)
             $s->order->log('courier', 'Courier collected '.tk($extra['collected']).' (COD was '.tk($s->cod_amount).')');
         $s->courier->update(['last_synced_at' => now()]);
         return $changed;
+    }
+
+    /**
+     * Courier news about the way back, which must not overwrite the outcome: a partial delivery stays "Partial delivered" while the rest
+     * returns, and a parcel already received here is not "returning" again because of a late webhook.
+     */
+    protected function isReturnLeg(Shipment $s, string $status): bool
+    {
+        if (! in_array($status, ['returning', 'returned', 'cancelled'], true)) return false;
+        return $s->courier_status === 'partial_delivered' || ($s->courier_status === 'returned' && $s->returns()->exists());
     }
 
     public function event(Shipment $s, string $source, ?string $status, ?string $raw, ?string $message): ShipmentEvent

@@ -11,7 +11,8 @@ use Livewire\Component;
 
 /**
  * Orders & Packing → Parcels: every parcel (ops_shipments) — find, follow up and manage.
- *  stage: to_hand (packed, still with us) · with_courier (handed over, moving) · done (delivered / returned / cancelled / lost)
+ *  stage: to_hand (packed, still with us) · with_courier (on its way to the customer) · returning (all or part of it is coming back)
+ *         · return_received (back with us) · done (delivered / return received / lost — nothing more to come)
  *  per parcel: details + timeline, edit tracking / CID, set status by hand, mark handed over, sync, label, complaint, issues (Issues\Manager)
  *  bulk: sync, print labels, mark handed over, set status, export
  */
@@ -21,7 +22,7 @@ class Parcels extends Component
 {
     use WithTable;
 
-    public const STAGES = ['all' => 'All parcels', 'to_hand' => 'Not handed over', 'with_courier' => 'With courier', 'done' => 'Finished'];
+    public const STAGES = ['all' => 'All parcels', 'to_hand' => 'Not handed over', 'with_courier' => 'With courier', 'returning' => 'Returning', 'return_received' => 'Return received', 'done' => 'Finished'];
 
     #[Url] public string $courier = '';
     #[Url(except: 'all')] public string $stage = 'all';
@@ -49,8 +50,11 @@ class Parcels extends Component
     {
         return match ($stage) {
             'to_hand' => $q->whereNull('handed_over_at')->where('courier_status', 'pending'),
-            'with_courier' => $q->whereNotIn('courier_status', Shipment::FINAL)->where(fn ($w) => $w->whereNotNull('handed_over_at')->orWhere('courier_status', '!=', 'pending')),
-            'done' => $q->whereIn('courier_status', Shipment::FINAL),
+            'with_courier' => $q->whereNotIn('courier_status', Shipment::FINAL)->where(fn ($w) => $w->whereNotNull('handed_over_at')->orWhere('courier_status', '!=', 'pending'))
+                ->whereNotIn('id', Shipment::query()->awaitingReturn()->select('id')),
+            'returning' => $q->awaitingReturn(),
+            'return_received' => $q->returnReceived(),
+            'done' => $q->whereIn('courier_status', Shipment::FINAL)->whereNotIn('id', Shipment::query()->awaitingReturn()->select('id')),
             default => $q,
         };
     }
@@ -75,7 +79,7 @@ class Parcels extends Component
     #[Computed]
     public function parcels()
     {
-        $page = $this->filtered()->with('order:id,number,customer_id,status,ship_name,ship_phone,ship_address,total,cod', 'order.customer:id,name,phone,area', 'courier:id,name')
+        $page = $this->filtered()->with('order:id,number,customer_id,status,ship_name,ship_phone,ship_address,total,cod', 'order.customer:id,name,phone,area', 'courier:id,name', 'returns:id,shipment_id')
             ->withCount('events')->orderByRaw('COALESCE(status_updated_at, updated_at) DESC')->orderByDesc('id')->paginate($this->perPage);
         Shipment::loadOpenIssues($page->getCollection());
         return $page;
@@ -89,7 +93,7 @@ class Parcels extends Component
 
     #[Computed] public function current(): ?Shipment
     {
-        return $this->openId ? Shipment::with('order.customer', 'courier', 'packer:id,name', 'events')->find($this->openId) : null;
+        return $this->openId ? Shipment::with('order.customer', 'courier', 'packer:id,name', 'events', 'returns')->find($this->openId) : null;
     }
 
     #[On('issues-updated')]
@@ -131,6 +135,14 @@ class Parcels extends Component
         try { $changed = $gw->sync($s); } catch (CourierException $e) { $this->toast($s->courier->name.': '.$e->getMessage(), 'bad'); return; }
         $this->refresh();
         $this->toast($changed ? $s->code.' → '.config('ops.courier_status.'.$s->fresh()->courier_status.'.0') : 'No change from '.$s->courier->name);
+    }
+
+    /** a lost parcel turned up → Returning again, ready to receive */
+    public function found(int $id, \App\Services\Ops\Issues $issues): void
+    {
+        $s = Shipment::with('order', 'courier')->findOrFail($id);
+        $issues->found($s); $this->refresh();
+        $this->toast($s->code.' is coming back again');
     }
 
     public function handOver(int $id): void
@@ -194,13 +206,13 @@ class Parcels extends Component
     public function export()
     {
         $q = $this->selected ? Shipment::whereIn('id', $this->selected) : $this->filtered()->limit(5000);
-        $rows = $q->with('order:id,number,customer_id,ship_name,ship_phone,ship_address', 'courier:id,name')->orderByDesc('id')->get();
+        $rows = $q->with('order:id,number,customer_id,status,ship_name,ship_phone,ship_address', 'courier:id,name', 'returns:id,shipment_id')->orderByDesc('id')->get();
         Shipment::loadOpenIssues($rows);
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Parcel', 'Order', 'Customer', 'Phone', 'Address', 'Courier', 'CID', 'Tracking', 'COD', 'Charge', 'Status', 'Packed', 'Handed over', 'Last update', 'Needs attention', 'Complaint']);
+            fputcsv($out, ['Parcel', 'Order', 'Customer', 'Phone', 'Address', 'Courier', 'CID', 'Tracking', 'COD', 'Charge', 'Status', 'Return', 'Packed', 'Handed over', 'Last update', 'Needs attention', 'Complaint']);
             foreach ($rows as $p) fputcsv($out, [$p->code, $p->order?->number, $p->order?->ship_name, $p->order?->ship_phone, $p->order?->ship_address, $p->courier?->name, $p->consignment_id, $p->tracking, $p->cod_amount, $p->charge,
-                config("ops.courier_status.{$p->courier_status}.0", $p->courier_status), $p->packed_at?->format('Y-m-d H:i'), $p->handed_over_at?->format('Y-m-d H:i'), $p->status_updated_at?->format('Y-m-d H:i'), implode(' · ', $p->attentionReasons()), $p->complaint]);
+                config("ops.courier_status.{$p->courier_status}.0", $p->courier_status), config('ops.parcel_return.'.$p->returnStage().'.0', ''), $p->packed_at?->format('Y-m-d H:i'), $p->handed_over_at?->format('Y-m-d H:i'), $p->status_updated_at?->format('Y-m-d H:i'), implode(' · ', $p->attentionReasons()), $p->complaint]);
             fclose($out);
         }, 'parcels-'.now()->format('Y-m-d-His').'.csv', ['Content-Type' => 'text/csv']);
     }

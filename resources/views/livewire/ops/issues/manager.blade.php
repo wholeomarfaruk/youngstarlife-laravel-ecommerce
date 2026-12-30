@@ -32,13 +32,15 @@
             @endif
 
             <div class="grid gap-3 sm:grid-cols-2">
-                <x-ops.field label="Type" :error="$errors->first('f.type')"><select wire:model="f.type" class="input">@foreach (config('ops.issue_types') as $k => $l)<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></x-ops.field>
+                <div class="flex flex-col gap-1.5 sm:col-span-2"><span class="text-xs text-ink-muted">Reason — pick one or more</span>
+                    <div class="flex flex-wrap gap-1.5">@foreach (config('ops.issue_types') as $k => $l)<label class="chip min-h-[36px]" wire:key="it-{{ $k }}"><input type="checkbox" value="{{ $k }}" wire:model="f.types" class="h-4 w-4 accent-brand"> {{ $l }}</label>@endforeach</div>
+                    @error('f.types')<span class="text-xs text-bad">{{ $message }}</span>@enderror</div>
+                <x-ops.field label="What is the problem?" class="sm:col-span-2" :error="$errors->first('f.description')"><textarea wire:model="f.description" rows="3" class="input" placeholder="What happened, what to check, what the customer / courier said…"></textarea></x-ops.field>
                 <x-ops.field label="Priority" :error="$errors->first('f.priority')"><select wire:model="f.priority" class="input">@foreach (config('ops.issue_priority') as $k => [$l])<option value="{{ $k }}">{{ $l }}</option>@endforeach</select></x-ops.field>
-                <x-ops.field label="Title (empty = the type)" class="sm:col-span-2" :error="$errors->first('f.title')"><input wire:model="f.title" class="input" maxlength="160" placeholder="e.g. Customer says the blue shirt was torn"></x-ops.field>
-                <x-ops.field label="Details" class="sm:col-span-2" :error="$errors->first('f.description')"><textarea wire:model="f.description" rows="3" class="input" placeholder="What happened, what to check, what the customer / courier said…"></textarea></x-ops.field>
                 <x-ops.field label="Assign to" :error="$errors->first('f.assigned_to')"><select wire:model="f.assigned_to" class="input"><option value="">Nobody</option>@foreach ($this->staff as $id => $n)<option value="{{ $id }}">{{ $n }}</option>@endforeach</select></x-ops.field>
-                <label class="flex min-h-[56px] cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed border-line-2 p-2 text-sm text-ink-muted hover:bg-zebra">📸 Photos ({{ count($photos) }})<input type="file" wire:model="photos" accept="image/*" capture="environment" multiple class="sr-only"><span wire:loading wire:target="photos" class="text-xs">Uploading…</span>@error('photos.*')<span class="text-xs text-bad">{{ $message }}</span>@enderror</label>
+                <label class="flex min-h-[56px] cursor-pointer sm:col-span-2 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-line-2 p-2 text-sm text-ink-muted hover:bg-zebra">📸 Photos ({{ count($photos) }})<input type="file" wire:model="photos" accept="image/*" capture="environment" multiple class="sr-only"><span wire:loading wire:target="photos" class="text-xs">Uploading…</span>@error('photos.*')<span class="text-xs text-bad">{{ $message }}</span>@enderror</label>
             </div>
+            <p x-cloak x-show="($wire.f.types ?? []).includes('lost')" class="rounded-md bg-warn-bg px-3 py-2 text-sm text-warn">Raised by an admin, this marks the parcel as <b>Lost</b> (after a partial delivery: only the part coming back). From other staff it is a report — the status stays as it is.</p>
             @if (in_array($subjectKey, ['parcel', 'order']))
                 <label class="flex cursor-pointer items-start gap-2 rounded-md border border-line px-3 py-2 text-sm">
                     <input type="checkbox" wire:model="f.check_on_receive" class="mt-0.5 h-5 w-5 flex-none accent-brand">
@@ -58,7 +60,7 @@
             <div class="flex flex-col gap-3">
                 <div class="flex flex-wrap items-center gap-1.5">
                     <x-ops.badge map="issue_status" :status="$i->status" /><x-ops.badge map="issue_priority" :status="$i->priority" />
-                    <span class="text-sm text-ink-muted">{{ config('ops.issue_types.'.$i->type, $i->type) }}</span>
+                    @if ($i->title !== $i->type_label)<span class="text-sm text-ink-muted">{{ $i->type_label }}</span>@endif
                     <span class="w-full text-xs text-ink-muted min-[480px]:ml-auto min-[480px]:w-auto">Opened {{ $i->created_at->format('d M y, H:i') }} by {{ $i->reporter?->name ?? 'System' }}</span>
                 </div>
                 <div class="text-lg font-semibold">{{ $i->title }}</div>

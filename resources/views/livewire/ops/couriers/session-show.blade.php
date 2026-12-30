@@ -46,17 +46,20 @@
                 @php([$tone, $title, $sub] = $flash)
                 <div @class(['rounded-md border px-3 py-2', 'border-info bg-info-bg' => $tone === 'info', 'border-ok bg-ok-bg' => $tone === 'ok', 'border-bad bg-bad-bg' => $tone === 'bad', 'border-warn bg-warn-bg' => $tone === 'warn'])>
                     <div class="font-semibold text-{{ $tone }}">{{ $title }}</div><div class="text-sm text-ink-3">{{ $sub }}</div>
+                    @if ($alt = $flash[3] ?? null)<button type="button" wire:click="act({{ $alt[2] }}, '{{ $alt[0] }}')" class="btn-primary mt-2 min-h-[44px]">{{ $alt[1] }}</button>@endif
                 </div>
             @endif
             {{-- issue gate: the returning parcel has open issues → Receive or Deny receive --}}
             @if ($gateId && ($gs = $this->gateParcel))
                 @php($gi = $this->gateIssues)
                 <div class="overflow-hidden rounded-md border-2 border-warn">
-                    <div class="flex items-center justify-between gap-2 bg-warn-bg px-3.5 py-2"><span class="font-semibold text-warn">⚠ {{ $gi->count() }} open issue{{ $gi->count() > 1 ? 's' : '' }} · <span class="mono">{{ $gs->code }}</span> · <span class="mono">{{ $gs->order->number }}</span> · {{ $gs->order->customer?->name }}</span><button type="button" wire:click="cancelGate" class="text-xs text-ink-muted hover:text-ink">Cancel</button></div>
+                    <div class="flex items-center justify-between gap-2 bg-warn-bg px-3.5 py-2"><span class="font-semibold text-warn">⚠ {{ $gs->isLost() ? 'Marked lost' : $gi->count().' open issue'.($gi->count() > 1 ? 's' : '') }} · <span class="mono">{{ $gs->code }}</span> · <span class="mono">{{ $gs->order->number }}</span> · {{ $gs->order->customer?->name }}</span><button type="button" wire:click="cancelGate" class="text-xs text-ink-muted hover:text-ink">Cancel</button></div>
                     <x-ops.issue-list :issues="$gi" />
                     <div class="flex flex-wrap items-center gap-2 border-t border-soft p-3">
                         <label class="flex cursor-pointer items-center gap-1.5 text-sm"><input type="checkbox" wire:model="resolveIssues" class="h-5 w-5 accent-brand"> Mark these issues resolved once received</label>
                         <button type="button" wire:click="acceptGate" class="btn-primary min-h-[44px] w-full min-[480px]:ml-auto min-[480px]:min-h-0 min-[480px]:w-auto">✓ Receive</button>
+                        <button type="button" wire:click="damagedGate" class="btn-secondary min-h-[44px] w-full text-warn min-[480px]:min-h-0 min-[480px]:w-auto">Receive as damaged</button>
+                        @if ($gi->isNotEmpty() && \App\Services\Ops\Issues::canMarkLost() && ! \App\Services\Ops\Issues::lostBlocked($gs))<button type="button" wire:click="lostGate" wire:confirm="Mark {{ $gs->code }} as lost?" class="btn-secondary min-h-[44px] w-full text-bad min-[480px]:min-h-0 min-[480px]:w-auto">Lost</button>@endif
                     </div>
                     <div class="flex flex-wrap items-center gap-2 border-t border-soft bg-bad-bg p-3">
                         <input wire:model="denyNote" class="input min-h-[44px] min-w-0 flex-[1_1_200px] min-[480px]:min-h-0" placeholder="Why it is not accepted (empty = the issues above)">
@@ -114,10 +117,10 @@
                                 <span class="mono w-14 font-semibold">{{ $p->code }}</span><span class="mono text-ink-muted">{{ $p->order->number }}</span>
                                 <span class="min-w-0 flex-1"><span class="block truncate">{{ $p->order->customer->name }}</span><span class="block truncate text-xs text-ink-muted" title="{{ $p->return_reason }}">{{ $p->return_reason }}</span></span>
                                 @if ($p->order->exchange_of_id)<x-ops.badge tone="info">Exchange</x-ops.badge>@endif
-                                <x-ops.badge map="courier_status" :status="$p->courier_status" />
+                                <x-ops.parcel-status :s="$p" />
                                 @if ($p->issueCountCache)<button type="button" wire:click="act({{ $p->id }}, 'returned')" class="badge-warn">⚠ {{ $p->issueCountCache }} issue{{ $p->issueCountCache > 1 ? 's' : '' }}</button>@endif
                                 @if ($wasRejected)<x-ops.badge tone="bad">Rejected</x-ops.badge>@endif
-                                <button type="button" wire:click="act({{ $p->id }}, 'returned')" class="btn-secondary btn-sm">Receive</button>
+                                <button type="button" wire:click="act({{ $p->id }}, 'returned')" class="btn-secondary btn-sm">{{ $p->courier_status === 'partial_delivered' && ! $p->isSuperseded() ? 'Receive items…' : 'Receive' }}</button>
                                 <button type="button" @click="edit = !edit" class="btn-sm text-ink-muted hover:text-ink">Note</button>
                                 <button type="button" x-on:click="$dispatch('issue-create', { type: 'parcel', id: {{ $p->id }} })" class="btn-sm text-ink-muted hover:text-ink">Issue</button>
                             @unless ($wasRejected)<button type="button" wire:click="pickReject({{ $p->id }})" class="btn-sm text-bad">Damaged</button>@endunless

@@ -121,7 +121,7 @@ class Show extends Component
     public function parcels()
     {
         $ids = array_merge([$this->order->id], $this->order->exchange_of_id ? [] : $this->exchangesOf->pluck('id')->all());
-        return \App\Models\Ops\Shipment::whereIn('order_id', $ids)->with('courier:id,name,code', 'order:id,number,exchange_of_id')->latest('id')->get();
+        return \App\Models\Ops\Shipment::whereIn('order_id', $ids)->with('courier:id,name,code', 'order:id,number,exchange_of_id,status', 'returns:id,shipment_id')->latest('id')->get();
     }
 
     // ── Send again (one order, many parcels): OrderWorkflow::resend

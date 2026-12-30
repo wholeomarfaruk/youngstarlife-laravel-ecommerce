@@ -37,7 +37,7 @@ class SessionShow extends Component
 
     public function scan(string $code): void
     {
-        $p = EntrySessions::find($code);
+        $p = EntrySessions::find($code, $this->mode !== 'sent');
         if (! $p) { $this->flash = ['bad', 'Not found', $code.' is not a parcel code, tracking or order number']; return; }
         $this->act($p->id);
     }
@@ -49,10 +49,16 @@ class SessionShow extends Component
         $svc = app(EntrySessions::class);
         try {
             if ($this->mode === 'rejected' && trim($this->note) === '') { $this->rejectId = $p->id; $this->flash = ['warn', $p->code.' · '.$p->order->number, 'Describe the damage, then press "Not received"']; return; }
+            // partial delivery: open the item check — only what came back is ticked there (it asks about open issues too)
+            if ($this->mode === 'returned' && $this->needsItemCheck($p)) {
+                $this->redirectRoute('ops.returns.receive', ['parcel' => $p->code, 'entry' => $this->session->id], navigate: true);
+                return;
+            }
             // open issues on a returning parcel → show them first: Receive or Deny receive
-            if ($this->mode === 'returned' && $this->ackId !== $p->id && ($n = Issue::forReceive($p)->count())) {
+            if ($this->mode === 'returned' && $this->ackId !== $p->id && (($n = Issue::forReceive($p)->count()) || ($p->isLost() && $this->session->is_open && $p->courier_id === $this->session->courier_id))) {
                 $this->gateId = $p->id; $this->reset('denyNote', 'resolveIssues'); unset($this->gateParcel, $this->gateIssues);
-                $this->flash = ['warn', '⚠ '.$p->code.' · '.$p->order->number.' has '.$n.' open issue'.($n > 1 ? 's' : ''), 'Read them below, then Receive or Deny receive'];
+                $this->flash = $p->isLost() ? ['warn', '⚠ '.$p->code.' · '.$p->order->number.' was marked lost', 'Is it really here? Then press Receive']
+                    : ['warn', '⚠ '.$p->code.' · '.$p->order->number.' has '.$n.' open issue'.($n > 1 ? 's' : ''), 'Read them below, then Receive or Deny receive'];
                 return;
             }
             match ($this->mode) {
@@ -62,7 +68,7 @@ class SessionShow extends Component
             };
         } catch (ValidationException $e) {
             $this->reset('gateId', 'ackId');   // next scan of this parcel shows its issues again
-            $this->flash = ['bad', $p->code.' · '.$p->order->number, collect($e->errors())->flatten()->first()]; return;
+            $this->flash = ['bad', $p->code.' · '.$p->order->number, collect($e->errors())->flatten()->first(), $this->otherMode($p)]; return;
         }
         $this->flash = match ($this->mode) {
             'sent' => ['info', '✓ '.$p->code.' handed over', $p->order->number.' · '.tk($p->cod_amount).' COD · order → Shipped'],
@@ -74,12 +80,48 @@ class SessionShow extends Component
         $this->dispatch('issues-updated');
     }
 
+    /** a partial delivery coming back to this session's courier, and this user may open Return receive */
+    protected function needsItemCheck(Shipment $p): bool
+    {
+        return $p->courier_status === 'partial_delivered' && ! $p->isSuperseded() && $this->session->is_open && $p->courier_id === $this->session->courier_id
+            && \App\Http\Middleware\OpsAccess::allowed(auth()->user(), 'Orders & Packing') && $p->returnStage() === 'returning';
+    }
+
+    /** scanned in the wrong mode → the right one as a button under the message: [mode, label, parcel id] or null */
+    protected function otherMode(Shipment $p): ?array
+    {
+        if (! $this->session->is_open || $p->courier_id !== $this->session->courier_id) return null;
+        if ($this->mode === 'sent' && $p->returnStage() === 'returning') return ['returned', 'It is coming back → Receive return', $p->id];
+        if ($this->mode === 'returned' && $p->courier_status === 'pending' && ! $p->isSuperseded() && $p->order->status === 'packed') return ['sent', 'Hand it over instead', $p->id];
+        return null;
+    }
+
     /** issues read → receive the parcel */
     public function acceptGate(): void
     {
         if (! $this->gateId) return;
+        if (($p = $this->gateParcel) && $p->isLost() && $this->session->is_open && $p->courier_id === $this->session->courier_id) app(Issues::class)->found($p);   // it turned up
         $this->ackId = $this->gateId;
         $this->act($this->gateId, 'returned');
+    }
+
+    /** Damaged: taken in and flagged — kept apart, its items are inspected in Returns */
+    public function damagedGate(): void
+    {
+        $p = $this->gateParcel; if (! $p) { $this->gateId = null; return; }
+        if ($this->session->is_open && $p->courier_id === $this->session->courier_id) { $p->update(['return_flag' => 'damaged']); unset($this->gateParcel); }
+        $this->acceptGate();
+    }
+
+    /** Lost: decided at the gate by an admin (the parcel's issue says why) */
+    public function lostGate(Issues $svc): void
+    {
+        $s = $this->gateParcel; if (! $s) { $this->gateId = null; return; }
+        try { $svc->lostAtGate($s); }
+        catch (ValidationException $e) { $this->flash = ['bad', 'Could not mark '.$s->code.' lost', collect($e->errors())->flatten()->first()]; return; }
+        $this->reset('gateId', 'ackId', 'resolveIssues', 'denyNote'); $this->refresh();
+        $this->flash = ['bad', $s->code.' marked lost', 'Scan it again if it turns up'];
+        $this->dispatch('issues-updated');
     }
 
     /** not accepted because of its issues → stays with the courier, complaint + "denied" note on each issue */
@@ -97,7 +139,7 @@ class SessionShow extends Component
     public function cancelGate(): void { $this->reset('gateId', 'ackId', 'resolveIssues', 'denyNote', 'flash'); }
 
     #[On('issues-updated')]
-    public function issuesChanged(): void { unset($this->toReceive, $this->gateIssues); if ($this->gateId && $this->gateIssues->isEmpty()) $this->gateId = null; }
+    public function issuesChanged(): void { unset($this->toReceive, $this->gateIssues); if ($this->gateId && $this->gateIssues->isEmpty() && ! $this->gateParcel?->isLost()) $this->gateId = null; }
 
     /** before receiving: mark a returning parcel as damaged / inspect / keep separate, with a note */
     public function saveReturnNote(int $id, ?string $flag, ?string $note): void

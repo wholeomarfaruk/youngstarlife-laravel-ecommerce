@@ -48,7 +48,7 @@
                     <td class="td">{{ $p->courier->name }}<x-ops.parcel-ref :s="$p" class="text-xs text-ink-muted" copy />
                         @if (! $p->booked_at && $p->booking_error)<div class="text-xs text-bad" title="{{ $p->booking_error }}">Booking failed</div>@endif</td>
                     <td class="td text-right font-semibold">{{ tk($p->cod_amount) }}@if ($p->charge)<div class="text-xs font-normal text-ink-muted">charge {{ tk($p->charge) }}</div>@endif</td>
-                    <td class="td"><x-ops.badge map="courier_status" :status="$p->courier_status" /></td>
+                    <td class="td"><x-ops.parcel-status :s="$p" /></td>
                     <td class="td text-xs text-ink-muted">{{ $p->packed_at?->format('d M, H:i') ?? '—' }}<div @class(['text-warn' => ! $p->handed_over_at])>{{ $p->handed_over_at ? '→ '.$p->handed_over_at->format('d M, H:i') : 'Not handed over' }}</div></td>
                     <td @class(['td text-sm', 'text-bad' => $p->isStuck(), 'text-ink-muted' => ! $p->isStuck()])>{{ ($p->status_updated_at ?? $p->updated_at)?->diffForHumans() }}</td>
                     <td class="td"><x-ops.row-menu>
@@ -57,6 +57,8 @@
                         <a href="{{ route('ops.orders.parcel-labels', ['ids' => $p->order_id]) }}" target="_blank" class="rounded px-2 py-1.5 text-ink hover:bg-soft">Print label</a>
                         @if ($p->booked_at && ! $p->isFinal())<button type="button" wire:click="sync({{ $p->id }})" class="rounded px-2 py-1.5 text-left hover:bg-soft">Sync from {{ $p->courier->name }}</button>@endif
                         @if (! $p->handed_over_at && ! $p->isSuperseded() && $p->order->status === 'packed')<button type="button" wire:click="handOver({{ $p->id }})" class="rounded px-2 py-1.5 text-left hover:bg-soft">Mark handed over</button>@endif
+                        @if ($p->isLost())<button type="button" wire:click="found({{ $p->id }})" wire:confirm="{{ $p->code }} was found? It goes back to Returning." class="rounded px-2 py-1.5 text-left hover:bg-soft">Found — returning again</button>@endif
+                        @if ($p->returnStage() === 'returning')<a href="{{ route('ops.returns.receive', ['parcel' => $p->code]) }}" wire:navigate class="rounded px-2 py-1.5 text-ink hover:bg-soft">Receive return</a>@endif
                         @if ($p->tracking_url)<a href="{{ $p->tracking_url }}" target="_blank" class="rounded px-2 py-1.5 text-ink hover:bg-soft">Track on courier site ↗</a>@endif
                         <a href="{{ route('ops.orders.show', $p->order_id) }}" wire:navigate class="rounded px-2 py-1.5 text-ink hover:bg-soft">Open order</a>
                     </x-ops.row-menu></td>
@@ -74,6 +76,7 @@
                     <div><a href="{{ route('ops.orders.show', $s->order_id) }}" wire:navigate class="mono font-semibold">{{ $s->order->number }}</a> · <x-ops.badge map="order_status" :status="$s->order->status" /></div>
                     <div class="font-semibold">{{ $s->order->ship_name }} · <span class="mono">{{ $s->order->ship_phone }}</span></div>
                     <div class="text-ink-muted">{{ $s->order->ship_address }}</div>
+                    <div class="mt-1"><x-ops.parcel-status :s="$s" />@foreach ($s->courier_status === 'lost' ? [] : $s->returns as $r) <span class="text-xs text-ink-muted"><span class="mono">{{ $r->code }}</span> · {{ ($r->received_at ?? $r->created_at)?->format('d M, H:i') }}</span>@endforeach</div>
                     <div class="mt-1">{{ $s->courier->name }} · COD <b>{{ tk($s->cod_amount) }}</b>@if ($s->charge) · charge {{ tk($s->charge) }}@endif</div>
                     <div class="text-xs text-ink-muted">Packed {{ $s->packed_at?->format('d M y, H:i') ?? '—' }}@if ($s->packer) by {{ $s->packer->name }}@endif · Booked {{ $s->booked_at?->format('d M, H:i') ?? '—' }} · Handed over {{ $s->handed_over_at?->format('d M, H:i') ?? '—' }}</div>
                     @if (! $s->booked_at && $s->booking_error)<div class="rounded bg-bad-bg px-2 py-1 text-xs text-bad">Booking failed: {{ $s->booking_error }}</div>@endif

@@ -81,7 +81,7 @@ class Index extends Component
     #[Computed]
     public function orders()
     {
-        return $this->baseQuery()->with(['customer:id,name,phone,area,delivered_count,returned_count', 'shipment:id,order_id,courier_id,tracking,consignment_id,courier_status,code,handed_over_at', 'shipment.courier:id,name',
+        return $this->baseQuery()->with(['customer:id,name,phone,area,delivered_count,returned_count', 'shipment:id,order_id,courier_id,tracking,consignment_id,courier_status,code,handed_over_at,superseded_at,return_flag,courier_meta', 'shipment.courier:id,name', 'shipment.returns:id,shipment_id',
                 'exchanges' => fn ($x) => $x->live()->select('id', 'number', 'exchange_of_id', 'exchange_state', 'status'), 'returns:id,order_id,shipment_id'])
             ->orderBy($this->sortField === 'id' ? 'placed_at' : $this->sortField, $this->sortDir)->paginate($this->perPage);
     }
