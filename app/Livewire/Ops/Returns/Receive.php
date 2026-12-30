@@ -369,7 +369,7 @@ class Receive extends Component
     {
         $map = ReturnStock::batchesFor($i, $qty, $this->stickers[$i->id] ?? [], $shipmentId);
         $batches = Batch::with('supplier:id,name', 'purchaseOrder:id,number')->whereIn('id', array_keys(array_filter($map, fn ($n, $b) => $b, ARRAY_FILTER_USE_BOTH)))->get()->keyBy('id');
-        return collect($map)->map(fn ($n, $b) => ['code' => $batches[$b]->code ?? null, 'supplier' => $batches[$b]?->supplier?->name, 'po' => $batches[$b]?->purchaseOrder?->number, 'n' => $n,
+        return collect($map)->map(fn ($n, $b) => ['code' => $batches->get($b)?->code, 'supplier' => $batches->get($b)?->supplier?->name, 'po' => $batches->get($b)?->purchaseOrder?->number, 'n' => $n,
             'scanned' => (int) ($this->stickers[$i->id][$b] ?? 0)])->values()->all();
     }
 
